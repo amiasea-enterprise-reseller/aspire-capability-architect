@@ -1,0 +1,48 @@
+{
+  "rules": [
+    {
+      "name": "listing-discovery",
+      "contains": ["\"listings\""],
+      "response": {
+        "listings": [
+          {
+            "listingUrl": "https://example.test/listings/campaign-{{campaign_id}}-panasonic-kx-tda100-lot",
+            "rawTitle": "Panasonic KX-TDA100 business phone system lot",
+            "rawDescription": "Fictional test listing for {{target_query}} on {{source_code}} with base unit, power supply, and 6 handsets.",
+            "askingPrice": 185.0,
+            "currencyCode": "USD",
+            "externalListingId": "mock-{{campaign_id}}-kx-tda100-001",
+            "sellerName": "MockTelecomSeller"
+          },
+          {
+            "listingUrl": "https://example.test/listings/campaign-{{campaign_id}}-cisco-7965-bundle",
+            "rawTitle": "Cisco 7965G IP phone 4-pack bundle",
+            "rawDescription": "Fictional test bundle for offline discovery pipeline verification.",
+            "askingPrice": 120.0,
+            "currencyCode": "USD",
+            "externalListingId": "mock-{{campaign_id}}-cisco-7965-002",
+            "sellerName": "MockTelecomSeller"
+          }
+        ]
+      }
+    },
+    {
+      "name": "listing-itemization",
+      "contains": ["itemization assistant"],
+      "response": {
+        "items": [
+          { "partNumber": "KX-TDA100", "condition": "Used" },
+          { "partNumber": "KX-DT343", "condition": "Used" }
+        ]
+      }
+    },
+    {
+      "name": "listing-valuation",
+      "contains": ["valuation assistant"],
+      "response": {
+        "value": 350.0,
+        "justification": "Mock valuation: estimated resale value."
+      }
+    }
+  ]
+}

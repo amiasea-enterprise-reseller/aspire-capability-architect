@@ -1,0 +1,43 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <IsPackable>true</IsPackable>
+    <PackageId>Amiasea.Aspire.Capability.Architect.AppHost</PackageId>
+    <Title>Amiasea Aspire Capability Architect AppHost</Title>
+    <Description>Amiasea Aspire Capability Architect AppHost</Description>
+    <Authors>Amiasea</Authors>
+    <Company>Amiasea</Company>
+    <Product>Amiasea Aspire Capability Architect AppHost</Product>
+    <Copyright>Copyright © Amiasea</Copyright>
+    <PackageTags>amiasea;aspire;architect;apphost</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/amiasea-enterprise-reseller/aspire-capability-architect</RepositoryUrl>
+    <UserSecretsId>a8d72171-8294-430e-9134-f695da0992a8</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+  </ItemGroup>
+  
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\amiasea-enterprise-solution-primitives\aspire-workflow-contract\src\Amiasea.Aspire.Workflow.Contract\Amiasea.Aspire.Workflow.Contract.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting" Version="17.0.2" />
+    
+    <PackageReference Include="Aspire.Hosting.Azure.ServiceBus" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.Azure.Sql" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.Azure.AppContainers" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
+    
+    <PackageReference Include="JasperFx" Version="3.24.0" />
+  </ItemGroup>
+
+</Project>

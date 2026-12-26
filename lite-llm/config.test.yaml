@@ -1,0 +1,9 @@
+model_list:
+  - model_name: listing-discovery
+    litellm_params:
+      model: openai/fake
+      api_key: os.environ/MOCK_LLM_API_KEY
+      api_base: os.environ/MOCK_LLM_API_BASE
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

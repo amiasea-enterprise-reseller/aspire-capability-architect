@@ -1,0 +1,7 @@
+FROM ghcr.io/berriai/litellm:main-latest
+
+COPY config.test.yaml /app/config.test.yaml
+
+EXPOSE 4000
+
+CMD ["--config", "/app/config.test.yaml", "--port", "4000"]
