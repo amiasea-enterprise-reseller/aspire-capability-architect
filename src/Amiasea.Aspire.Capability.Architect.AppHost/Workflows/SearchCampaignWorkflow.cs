@@ -21,14 +21,12 @@ public sealed class SearchCampaignWorkflowOptions : WorkflowOptions
 
     public string LiteLlmResourceName { get; set; } = "litellm";
     public string LiteLlmContextRelativePath { get; set; } = "../../lite-llm";
-    public string LiteLlmDockerfileName { get; set; } = "Dockerfile.litellm";
     public string LiteLlmConfigFileName { get; set; } = "config.test.yaml";
     public string LiteLlmMasterKey { get; set; } = "";
     public bool StartLiteLlm { get; set; } = true;
 
     public string MockLlmResourceName { get; set; } = "mock-llm";
     public string MockLlmContextRelativePath { get; set; } = "../../lite-llm";
-    public string MockLlmDockerfileName { get; set;} = "Dockerfile.test";
     public int MockLlmPort { get; set; } = 8090;
     public string MockLlmModelName { get; set; } = "fake";
     public string MockLlmApiKey { get; set; } = "fake-key";
@@ -58,6 +56,9 @@ public sealed class SearchCampaignWorkflow(
 
     public IResourceBuilder<ContainerResource> MockLlm =>
         _mockLlm ?? throw new InvalidOperationException("Configure() has not run yet.");
+
+    public IResourceBuilder<AzureAppConfigurationResource> AppConfiguration =>
+        _appConfiguration ?? throw new InvalidOperationException("Configure() has not run yet.");
 
     protected override void RegisterCommands()
     {
@@ -160,7 +161,9 @@ public sealed class SearchCampaignWorkflow(
             .WithExplicitStart();
 
         _appConfiguration = Builder.AddAzureAppConfiguration("appconfiguration")
-            .RunAsEmulator();
+            .RunAsEmulator()
+            .WithParentRelationship(this)
+            .WithExplicitStart();
 
         if (Options.StartLiteLlm)
         {
@@ -273,109 +276,54 @@ public sealed class SearchCampaignWorkflow(
 
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)
     {
-        var commands = Services.GetRequiredService<ResourceCommandService>();
-        var notifications = Services.GetRequiredService<ResourceNotificationService>();
-
         if (!Options.StartMessagingAndHub)
         {
             return;
         }
 
-        var messagingStart = commands.ExecuteCommandAsync(
-            Messaging.Resource,
+        var infrastructure = Task.WhenAll(
+            StartAndWaitAsync(Messaging.Resource, "Failed to start Service Bus messaging.", cancellationToken),
+            StartAndWaitAsync(AppConfiguration.Resource, "Failed to start App Configuration.", cancellationToken));
+
+        var llm = Options.StartLiteLlm ? StartLlmAsync(cancellationToken) : Task.CompletedTask;
+
+        await Task.WhenAll(infrastructure, llm);
+
+        await StartAndWaitAsync(Hub.Resource, "Failed to start Hub workers.", cancellationToken);
+    }
+
+    private async Task StartLlmAsync(CancellationToken cancellationToken)
+    {
+        if (Options.StartMockLlm)
+        {
+            await StartAndWaitAsync(MockLlm.Resource, "Failed to start mock LLM (gpt-zero).", cancellationToken);
+        }
+
+        await StartAndWaitAsync(LiteLlm.Resource, "Failed to start LiteLLM proxy.", cancellationToken);
+    }
+
+    private async Task StartAndWaitAsync(IResource resource, string failureMessage, CancellationToken cancellationToken)
+    {
+        var commands = Services.GetRequiredService<ResourceCommandService>();
+        var notifications = Services.GetRequiredService<ResourceNotificationService>();
+
+        var result = await commands.ExecuteCommandAsync(
+            resource,
             KnownResourceCommands.StartCommand,
             cancellationToken: cancellationToken);
 
-        var mockStart = (Options.StartLiteLlm && Options.StartMockLlm)
-            ? commands.ExecuteCommandAsync(
-                MockLlm.Resource,
-                KnownResourceCommands.StartCommand,
-                cancellationToken: cancellationToken)
-            : null;
-
-        await Task.WhenAll(mockStart is null
-            ? new[] { messagingStart }
-            : new[] { messagingStart, mockStart });
-
-        var messagingResult = await messagingStart;
-        if (!messagingResult.Success)
+        if (!result.Success)
         {
-            throw new InvalidOperationException(
-                messagingResult.Message ?? "Failed to start Service Bus messaging.");
+            throw new InvalidOperationException(result.Message ?? failureMessage);
         }
 
         await notifications.WaitForResourceAsync(
-            Messaging.Resource.Name,
+            resource.Name,
             KnownResourceStates.Running,
             cancellationToken);
 
         await notifications.WaitForResourceHealthyAsync(
-            Messaging.Resource.Name,
-            WaitBehavior.WaitOnResourceUnavailable,
-            cancellationToken);
-
-        if (Options.StartLiteLlm && Options.StartMockLlm)
-        {
-            var mockResult = await mockStart!;
-            if (!mockResult.Success)
-            {
-                throw new InvalidOperationException(
-                    mockResult.Message ?? "Failed to start mock LLM (gpt-zero).");
-            }
-
-            await notifications.WaitForResourceAsync(
-                MockLlm.Resource.Name,
-                KnownResourceStates.Running,
-                cancellationToken);
-
-            await notifications.WaitForResourceHealthyAsync(
-                MockLlm.Resource.Name,
-                WaitBehavior.WaitOnResourceUnavailable,
-                cancellationToken);
-        }
-
-        if (Options.StartLiteLlm)
-        {
-            var litellmResult = await commands.ExecuteCommandAsync(
-                LiteLlm.Resource,
-                KnownResourceCommands.StartCommand,
-                cancellationToken: cancellationToken);
-
-            if (!litellmResult.Success)
-            {
-                throw new InvalidOperationException(
-                    litellmResult.Message ?? "Failed to start LiteLLM proxy.");
-            }
-
-            await notifications.WaitForResourceAsync(
-                LiteLlm.Resource.Name,
-                KnownResourceStates.Running,
-                cancellationToken);
-
-            await notifications.WaitForResourceHealthyAsync(
-                LiteLlm.Resource.Name,
-                WaitBehavior.WaitOnResourceUnavailable,
-                cancellationToken);
-        }
-
-        var hubResult = await commands.ExecuteCommandAsync(
-            Hub.Resource,
-            KnownResourceCommands.StartCommand,
-            cancellationToken: cancellationToken);
-
-        if (!hubResult.Success)
-        {
-            throw new InvalidOperationException(
-                hubResult.Message ?? "Failed to start Hub workers.");
-        }
-
-        await notifications.WaitForResourceAsync(
-            Hub.Resource.Name,
-            KnownResourceStates.Running,
-            cancellationToken);
-
-        await notifications.WaitForResourceHealthyAsync(
-            Hub.Resource.Name,
+            resource.Name,
             WaitBehavior.WaitOnResourceUnavailable,
             cancellationToken);
     }
@@ -397,6 +345,11 @@ public sealed class SearchCampaignWorkflow(
                 {
                     await StopAndWaitBestEffortAsync(commands, notifications, MockLlm.Resource, cancellationToken);
                 }
+            }
+
+            if (_appConfiguration is not null)
+            {
+                await StopAndWaitBestEffortAsync(commands, notifications, _appConfiguration.Resource, cancellationToken);
             }
 
             var messagingResult = await commands.ExecuteCommandAsync(
