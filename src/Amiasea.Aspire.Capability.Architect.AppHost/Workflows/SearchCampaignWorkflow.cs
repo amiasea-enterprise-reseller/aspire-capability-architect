@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
@@ -16,12 +17,13 @@ public sealed class SearchCampaignWorkflowOptions : WorkflowOptions
     public string SqlServerResourceName { get; set; } = "sql";
     public bool StartMessagingAndHub { get; set; } = true;
 
+    public decimal ValuationThreshold { get; set; } = 0.5m;
+
     public string LiteLlmResourceName { get; set; } = "litellm";
     public string LiteLlmContextRelativePath { get; set; } = "../../lite-llm";
     public string LiteLlmDockerfileName { get; set; } = "Dockerfile.litellm";
     public string LiteLlmConfigFileName { get; set; } = "config.test.yaml";
-    public string LiteLlmMasterKey { get; set; } = "sk-test-master-key-change-me";
-    public string LiteLlmModelName { get; set;} = "listing-discovery";
+    public string LiteLlmMasterKey { get; set; } = "";
     public bool StartLiteLlm { get; set; } = true;
 
     public string MockLlmResourceName { get; set; } = "mock-llm";
@@ -40,6 +42,7 @@ public sealed class SearchCampaignWorkflow(
     private IResourceBuilder<AzureServiceBusResource>? _messaging;
     private IResourceBuilder<ContainerResource>? _mockLlm;
     private IResourceBuilder<ContainerResource>? _litellm;
+    private IResourceBuilder<AzureAppConfigurationResource>? _appConfiguration;
     private IResourceBuilder<ContainerResource>? _hub;
 
     public IResourceBuilder<AzureSqlDatabaseResource> Database => _dataWorkflow.Database;
@@ -83,6 +86,7 @@ public sealed class SearchCampaignWorkflow(
                     result: JsonSerializer.Serialize(new
                     {
                         ConnectionString = await GetConnectionStringAsync(context.CancellationToken),
+                        ValuationThreshold = Options.ValuationThreshold,
                         MessagingConnectionString = Options.StartMessagingAndHub
                             ? await GetMessagingConnectionStringAsync(context.CancellationToken)
                             : null,
@@ -155,6 +159,9 @@ public sealed class SearchCampaignWorkflow(
             .WithParentRelationship(this)
             .WithExplicitStart();
 
+        _appConfiguration = Builder.AddAzureAppConfiguration("appconfiguration")
+            .RunAsEmulator();
+
         if (Options.StartLiteLlm)
         {
             if (Options.StartMockLlm)
@@ -163,7 +170,9 @@ public sealed class SearchCampaignWorkflow(
                     Path.Combine(Builder.AppHostDirectory, Options.MockLlmContextRelativePath));
 
                 _mockLlm = Builder
-                    .AddDockerfile(Options.MockLlmResourceName, mockContextPath, Options.MockLlmDockerfileName)
+                    .AddContainer(Options.MockLlmResourceName, "ghcr.io/potterluo/gpt-zero:latest")
+                    .WithBindMount(mockContextPath, "/app")
+                    .WithArgs("python", "/app/gptzero_mock.py")
                     .WithResourceTypeDisplayName("Mock LLM (gpt-zero)")
                     .WithEnvironment("GPTZERO_PORT", Options.MockLlmPort.ToString())
                     .WithEnvironment("GPTZERO_MODEL", Options.MockLlmModelName)
@@ -172,15 +181,16 @@ public sealed class SearchCampaignWorkflow(
                     .WithHttpHealthCheck("/health")
                     .WithLifetime(ContainerLifetime.Session)
                     .WithParentRelationship(this)
-            .WithExplicitStart()
-            .WithOtlpExporter();
+                    .WithExplicitStart()
+                    .WithOtlpExporter();
             }
 
             var litellmContextPath = Path.GetFullPath(
                 Path.Combine(Builder.AppHostDirectory, Options.LiteLlmContextRelativePath));
 
             _litellm = Builder
-                .AddDockerfile(Options.LiteLlmResourceName, litellmContextPath, Options.LiteLlmDockerfileName)
+                .AddContainer(Options.LiteLlmResourceName, "ghcr.io/berriai/litellm:main-stable")
+                .WithBindMount(litellmContextPath, "/app")
                 .WithResourceTypeDisplayName("LiteLLM Proxy")
                 .WithEnvironment("LITELLM_MASTER_KEY", Options.LiteLlmMasterKey)
                 .WithHttpEndpoint(targetPort: 4000, name: "http")
@@ -203,11 +213,11 @@ public sealed class SearchCampaignWorkflow(
 
         _hub = Builder
             .AddContainer($"{Options.HubResourceName}", "amiasea/netcore-host-worker-hub", Options.ImageTag)
-            .WithContainerName(Options.HubResourceName)
             .WithImageRegistry("ghcr.io")
             .WithImagePullPolicy(ImagePullPolicy.Always)
             .WithResourceTypeDisplayName("Hub Workers")
             .WithReference(_messaging)
+            .WithReference(_appConfiguration!)
             .WithReference(Database)
             .WithLifetime(ContainerLifetime.Session)
             .WithParentRelationship(this)
@@ -217,8 +227,7 @@ public sealed class SearchCampaignWorkflow(
         {
             _hub
                 .WithEnvironment("LiteLLM__BaseUrl", LiteLlm.GetEndpoint("http"))
-                .WithEnvironment("LiteLLM__Agents__ListingDiscovery__Model", Options.LiteLlmModelName)
-                .WithEnvironment("LiteLLM__Agents__ListingDiscovery__ApiKey", Options.LiteLlmMasterKey)
+                .WithEnvironment("AppConfiguration__Endpoint", _appConfiguration!.GetEndpoint("http"))
                 .WaitFor(LiteLlm);
         }
     }
@@ -233,10 +242,8 @@ public sealed class SearchCampaignWorkflow(
             .WithEnvironment("CapabilityProjects", catalog.WorkerReferenceList)
             .WithEnvironment("Configuration", "Debug")
             .WithEnvironment("DOTNET_ENVIRONMENT", "Development")
-            .WithEnvironment("SearchCampaign__ValuationThreshold", "0.5")
-            .WithBindMount(catalog.CapabilitiesHostRoot, "/external")
-            .WithReference(_messaging!)
-            .WithReference(Database);
+            .WithEnvironment("SearchCampaign__ValuationThreshold", Options.ValuationThreshold.ToString("0.########", CultureInfo.InvariantCulture))
+            .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true);
     }
 
     private async Task<string> GetConnectionStringAsync(CancellationToken cancellationToken)
@@ -268,11 +275,23 @@ public sealed class SearchCampaignWorkflow(
             return;
         }
 
-        var messagingResult = await commands.ExecuteCommandAsync(
+        var messagingStart = commands.ExecuteCommandAsync(
             Messaging.Resource,
             KnownResourceCommands.StartCommand,
             cancellationToken: cancellationToken);
 
+        var mockStart = (Options.StartLiteLlm && Options.StartMockLlm)
+            ? commands.ExecuteCommandAsync(
+                MockLlm.Resource,
+                KnownResourceCommands.StartCommand,
+                cancellationToken: cancellationToken)
+            : null;
+
+        await Task.WhenAll(mockStart is null
+            ? new[] { messagingStart }
+            : new[] { messagingStart, mockStart });
+
+        var messagingResult = await messagingStart;
         if (!messagingResult.Success)
         {
             throw new InvalidOperationException(
@@ -291,11 +310,7 @@ public sealed class SearchCampaignWorkflow(
 
         if (Options.StartLiteLlm && Options.StartMockLlm)
         {
-            var mockResult = await commands.ExecuteCommandAsync(
-                MockLlm.Resource,
-                KnownResourceCommands.StartCommand,
-                cancellationToken: cancellationToken);
-
+            var mockResult = await mockStart!;
             if (!mockResult.Success)
             {
                 throw new InvalidOperationException(

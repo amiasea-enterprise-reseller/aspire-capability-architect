@@ -103,7 +103,9 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
       CapabilitySourceKind.SolutionFile => Migration
           .WithNuGetConfig(nugetConfig.Value)
           .WithEnvironment("MigrationProjects", catalog.MigrationReferenceList)
-          .WithBindMount(catalog.CapabilitiesHostRoot, "/external"),
+          .WithEnvironment("UseArtifactsOutput", "true")
+          .WithEnvironment("ArtifactsPath", "/tmp/artifacts")
+          .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true),
 
       CapabilitySourceKind.LockFile => Migration
           .WithNuGetConfig(nugetConfig.Value)

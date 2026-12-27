@@ -27,14 +27,26 @@ from gptzero.app import create_app
 from gptzero.config import load_config
 
 
-def _load_rules(path_str: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    if not path_str:
+def _load_rules(path_str: str, inline_json: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    data = None
+    if inline_json:
+        try:
+            data = json.loads(inline_json)
+        except (TypeError, ValueError) as exc:
+            print(f"[gptzero_mock] invalid inline rules JSON: {exc}", file=sys.stderr)
+            data = None
+    elif path_str:
+        path = Path(path_str)
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (TypeError, ValueError) as exc:
+                print(f"[gptzero_mock] invalid rules file JSON: {exc}", file=sys.stderr)
+                data = None
+        else:
+            print(f"[gptzero_mock] responses file not found: {path}", file=sys.stderr)
+    if data is None:
         return [], None
-    path = Path(path_str)
-    if not path.is_file():
-        print(f"[gptzero_mock] responses file not found: {path}", file=sys.stderr)
-        return [], None
-    data = json.loads(path.read_text(encoding="utf-8"))
     rules = data.get("rules") or []
     default_rule = data.get("default")
     return rules, default_rule
@@ -146,10 +158,11 @@ def build_app():
     cfg = load_config()
     app = create_app(cfg)
     responses_path = os.environ.get("GPTZERO_MOCK_RESPONSES", "")
-    rules, default_rule = _load_rules(responses_path)
+    inline_json = os.environ.get("GPTZERO_MOCK_RULES_JSON", "")
+    rules, default_rule = _load_rules(responses_path, inline_json)
     print(
         f"[gptzero_mock] loaded {len(rules)} rule(s) "
-        f"(default={'yes' if default_rule else 'no'}) from '{responses_path}'",
+        f"(default={'yes' if default_rule else 'no'}) from '{responses_path or 'inline'}'",
         flush=True,
     )
 
@@ -175,7 +188,10 @@ def build_app():
         prompt_text, variables = _extract_prompt_and_vars(messages, model)
         rule = _match_rule(rules, default_rule, model, prompt_text)
         if rule is None:
-            return await call_next(request)
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "No mock rule matched request.", "type": "mock_error"}},
+            )
 
         content = _content_from_rule(rule, variables)
         tokenizer = app.state.gptzero.tokenizer
