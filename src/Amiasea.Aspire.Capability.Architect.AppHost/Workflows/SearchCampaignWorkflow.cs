@@ -18,6 +18,15 @@ public sealed class SearchCampaignWorkflowOptions : WorkflowOptions
     public string SqlServerResourceName { get; set; } = "sql";
     public bool StartMessagingAndHub { get; set; } = true;
 
+    public List<ServiceBusQueueOptions> Queues { get; set; } = new()
+    {
+        new() { Name = "sourcing", MaxDeliveryCount = 10, LockDuration = TimeSpan.FromMinutes(1) },
+        new() { Name = "candidate-listings", MaxDeliveryCount = 10, LockDuration = TimeSpan.FromMinutes(2) },
+        new() { Name = "listing-qualification", MaxDeliveryCount = 8, LockDuration = TimeSpan.FromMinutes(3) },
+        new() { Name = "listing-itemization", MaxDeliveryCount = 8, LockDuration = TimeSpan.FromMinutes(5) },
+        new() { Name = "listing-valuation", MaxDeliveryCount = 8, LockDuration = TimeSpan.FromMinutes(3) },
+    };
+
     public decimal ValuationThreshold { get; set; } = 0.5m;
 
     public string LiteLlmResourceName { get; set; } = "litellm";
@@ -122,40 +131,15 @@ public sealed class SearchCampaignWorkflow(
         _messaging = Builder.AddAzureServiceBus(Options.MessagingResourceName)
             .RunAsEmulator();
 
-        _messaging.AddServiceBusQueue("sourcing")
-            .WithProperties(queue =>
-            {
-                queue.MaxDeliveryCount = 10;
-                queue.LockDuration = TimeSpan.FromMinutes(1);
-            });
-
-        _messaging.AddServiceBusQueue("candidate-listings")
-            .WithProperties(queue =>
-            {
-                queue.MaxDeliveryCount = 10;
-                queue.LockDuration = TimeSpan.FromMinutes(2);
-            });
-
-        _messaging.AddServiceBusQueue("listing-qualification")
-            .WithProperties(queue =>
-            {
-                queue.MaxDeliveryCount = 8;
-                queue.LockDuration = TimeSpan.FromMinutes(3);
-            });
-
-        _messaging.AddServiceBusQueue("listing-itemization")
-            .WithProperties(queue =>
-            {
-                queue.MaxDeliveryCount = 8;
-                queue.LockDuration = TimeSpan.FromMinutes(5);
-            });
-
-        _messaging.AddServiceBusQueue("listing-valuation")
-            .WithProperties(queue =>
-            {
-                queue.MaxDeliveryCount = 8;
-                queue.LockDuration = TimeSpan.FromMinutes(3);
-            });
+        foreach (var q in Options.Queues)
+        {
+            _messaging.AddServiceBusQueue(q.Name)
+                .WithProperties(queue =>
+                {
+                    queue.MaxDeliveryCount = q.MaxDeliveryCount;
+                    queue.LockDuration = q.LockDuration;
+                });
+        }
 
         _messaging
             .WithParentRelationship(this)
@@ -171,15 +155,15 @@ public sealed class SearchCampaignWorkflow(
             var sharedContextPath = Path.GetFullPath(
                 Path.Combine(Builder.AppHostDirectory, Options.LiteLlmContextRelativePath));
 
-            var tempConfigDir = Path.Combine(Path.GetTempPath(), $"litellm-{Guid.NewGuid():N}");
+            var tempConfigDir = Path.Combine(Path.GetTempPath(), "aspire-litellm-config");
             Directory.CreateDirectory(tempConfigDir);
             var configContent = """
 model_list:
-  - model_name: mock-llm
+  - model_name: listing-discovery
     litellm_params:
-      model: openai/mock-llm
-      api_base: http://mock-llm:8090/v1
-      api_key: fake-key
+      model: openai/fake
+      api_base: os.environ/MOCK_LLM_API_BASE
+      api_key: os.environ/MOCK_LLM_API_KEY
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
@@ -217,12 +201,13 @@ general_settings:
 
             _litellm = Builder
                 .AddContainer(Options.LiteLlmResourceName, "ghcr.io/berriai/litellm:main-stable")
-                .WithBindMount(tempConfigDir, "/app", isReadOnly: true)
+                .WithBindMount(tempConfigDir, "/config", isReadOnly: true)
                 .WithResourceTypeDisplayName("LiteLLM Proxy")
                 .WithEnvironment("LITELLM_MASTER_KEY", Options.LiteLlmMasterKey)
+                .WithEnvironment("LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY", "true")
                 .WithHttpEndpoint(targetPort: 4000, name: "http")
                 .WithHttpHealthCheck("/health/liveliness")
-                .WithArgs("--config", "/app/config.test.yaml", "--port", "4000")
+                .WithArgs("--config", "/config/config.test.yaml", "--port", "4000")
                 .WithLifetime(ContainerLifetime.Session)
                 .WithParentRelationship(this)
                 .WithExplicitStart();
