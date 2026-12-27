@@ -292,6 +292,8 @@ general_settings:
 
         await Task.WhenAll(infrastructure, llm);
 
+        await _dataWorkflow.StartAsync(cancellationToken);
+
         await StartAndWaitAsync(Hub.Resource, "Failed to start Hub workers.", cancellationToken);
     }
 
