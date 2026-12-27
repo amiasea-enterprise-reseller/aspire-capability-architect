@@ -171,12 +171,20 @@ public sealed class SearchCampaignWorkflow(
 
                 _mockLlm = Builder
                     .AddContainer(Options.MockLlmResourceName, "ghcr.io/potterluo/gpt-zero:latest")
-                    .WithBindMount(mockContextPath, "/app")
-                    .WithArgs("python", "/app/gptzero_mock.py")
+                    .WithBindMount(mockContextPath, "/mock")
+                    .WithEntrypoint("python")
+                    .WithArgs("-u", "/mock/gptzero_mock.py")
                     .WithResourceTypeDisplayName("Mock LLM (gpt-zero)")
+                    .WithEnvironment("GPTZERO_HOST", "0.0.0.0")
                     .WithEnvironment("GPTZERO_PORT", Options.MockLlmPort.ToString())
                     .WithEnvironment("GPTZERO_MODEL", Options.MockLlmModelName)
                     .WithEnvironment("GPTZERO_REQUIRE_API_KEY", Options.MockLlmApiKey)
+                    .WithEnvironment("GPTZERO_TTFT_MS", "0")
+                    .WithEnvironment("GPTZERO_TPOT_MS", "0")
+                    .WithEnvironment("GPTZERO_JITTER", "0")
+                    .WithEnvironment("GPTZERO_TOKENIZER", "heuristic")
+                    .WithEnvironment("GPTZERO_MOCK_RESPONSES", "/mock/mock-responses.json")
+                    .WithEnvironment("GPTZERO_LOG_FILE", "/tmp/gptzero-requests.jsonl")
                     .WithHttpEndpoint(targetPort: Options.MockLlmPort, name: "http")
                     .WithHttpHealthCheck("/health")
                     .WithLifetime(ContainerLifetime.Session)
@@ -190,12 +198,12 @@ public sealed class SearchCampaignWorkflow(
 
             _litellm = Builder
                 .AddContainer(Options.LiteLlmResourceName, "ghcr.io/berriai/litellm:main-stable")
-                .WithBindMount(litellmContextPath, "/app")
+                .WithBindMount(litellmContextPath, "/config", isReadOnly: true)
                 .WithResourceTypeDisplayName("LiteLLM Proxy")
                 .WithEnvironment("LITELLM_MASTER_KEY", Options.LiteLlmMasterKey)
                 .WithHttpEndpoint(targetPort: 4000, name: "http")
                 .WithHttpHealthCheck("/health/liveliness")
-                .WithArgs("--config", $"/app/{Options.LiteLlmConfigFileName}", "--port", "4000")
+                .WithArgs("--config", $"/config/{Options.LiteLlmConfigFileName}", "--port", "4000")
                 .WithLifetime(ContainerLifetime.Session)
                 .WithParentRelationship(this)
                 .WithExplicitStart();
