@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
@@ -170,6 +171,23 @@ public sealed class SearchCampaignWorkflow(
             var sharedContextPath = Path.GetFullPath(
                 Path.Combine(Builder.AppHostDirectory, Options.LiteLlmContextRelativePath));
 
+            var tempConfigDir = Path.Combine(Path.GetTempPath(), $"litellm-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempConfigDir);
+            var configContent = """
+model_list:
+  - model_name: mock-llm
+    litellm_params:
+      model: openai/mock-llm
+      api_base: http://mock-llm:8090/v1
+      api_key: fake-key
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+""";
+            File.WriteAllText(
+                Path.Combine(tempConfigDir, Options.LiteLlmConfigFileName),
+                configContent);
+
             if (Options.StartMockLlm)
             {
                 _mockLlm = Builder
@@ -199,12 +217,12 @@ public sealed class SearchCampaignWorkflow(
 
             _litellm = Builder
                 .AddContainer(Options.LiteLlmResourceName, "ghcr.io/berriai/litellm:main-stable")
-                .WithBindMount(sharedContextPath, "/config", isReadOnly: true)
+                .WithBindMount(tempConfigDir, "/app", isReadOnly: true)
                 .WithResourceTypeDisplayName("LiteLLM Proxy")
                 .WithEnvironment("LITELLM_MASTER_KEY", Options.LiteLlmMasterKey)
                 .WithHttpEndpoint(targetPort: 4000, name: "http")
                 .WithHttpHealthCheck("/health/liveliness")
-                .WithArgs("--config", $"/config/{Options.LiteLlmConfigFileName}", "--port", "4000")
+                .WithArgs("--config", "/app/config.test.yaml", "--port", "4000")
                 .WithLifetime(ContainerLifetime.Session)
                 .WithParentRelationship(this)
                 .WithExplicitStart();
