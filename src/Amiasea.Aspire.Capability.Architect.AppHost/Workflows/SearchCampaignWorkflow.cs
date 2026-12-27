@@ -164,20 +164,21 @@ public sealed class SearchCampaignWorkflow(
 
         if (Options.StartLiteLlm)
         {
+            var sharedContextPath = Path.GetFullPath(
+                Path.Combine(Builder.AppHostDirectory, Options.LiteLlmContextRelativePath));
+
             if (Options.StartMockLlm)
             {
-                var mockContextPath = Path.GetFullPath(
-                    Path.Combine(Builder.AppHostDirectory, Options.MockLlmContextRelativePath));
-
                 _mockLlm = Builder
                     .AddContainer(Options.MockLlmResourceName, "ghcr.io/potterluo/gpt-zero:latest")
-                    .WithBindMount(mockContextPath, "/mock")
+                    .WithBindMount(sharedContextPath, "/mock", isReadOnly: true)
                     .WithEntrypoint("python")
                     .WithArgs("-u", "/mock/gptzero_mock.py")
                     .WithResourceTypeDisplayName("Mock LLM (gpt-zero)")
                     .WithEnvironment("GPTZERO_HOST", "0.0.0.0")
                     .WithEnvironment("GPTZERO_PORT", Options.MockLlmPort.ToString())
-                    .WithEnvironment("GPTZERO_MODEL", Options.MockLlmModelName)
+                    .WithEnvironment("GPTZERO_MODELS", Options.MockLlmModelName)
+                    .WithEnvironment("GPTZERO_SERVED_MODEL_NAME", Options.MockLlmModelName)
                     .WithEnvironment("GPTZERO_REQUIRE_API_KEY", Options.MockLlmApiKey)
                     .WithEnvironment("GPTZERO_TTFT_MS", "0")
                     .WithEnvironment("GPTZERO_TPOT_MS", "0")
@@ -193,12 +194,9 @@ public sealed class SearchCampaignWorkflow(
                     .WithOtlpExporter();
             }
 
-            var litellmContextPath = Path.GetFullPath(
-                Path.Combine(Builder.AppHostDirectory, Options.LiteLlmContextRelativePath));
-
             _litellm = Builder
                 .AddContainer(Options.LiteLlmResourceName, "ghcr.io/berriai/litellm:main-stable")
-                .WithBindMount(litellmContextPath, "/config", isReadOnly: true)
+                .WithBindMount(sharedContextPath, "/config", isReadOnly: true)
                 .WithResourceTypeDisplayName("LiteLLM Proxy")
                 .WithEnvironment("LITELLM_MASTER_KEY", Options.LiteLlmMasterKey)
                 .WithHttpEndpoint(targetPort: 4000, name: "http")
