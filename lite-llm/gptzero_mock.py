@@ -160,6 +160,8 @@ def build_app():
     responses_path = os.environ.get("GPTZERO_MOCK_RESPONSES", "")
     inline_json = os.environ.get("GPTZERO_MOCK_RULES_JSON", "")
     rules, default_rule = _load_rules(responses_path, inline_json)
+    app.state.mock_rules = rules
+    app.state.mock_default_rule = default_rule
     print(
         f"[gptzero_mock] loaded {len(rules)} rule(s) "
         f"(default={'yes' if default_rule else 'no'}) from '{responses_path or 'inline'}'",
@@ -186,7 +188,7 @@ def build_app():
         messages = payload.get("messages") or []
         model = str(payload.get("model") or cfg.served_model_name or (cfg.models[0] if cfg.models else "mock"))
         prompt_text, variables = _extract_prompt_and_vars(messages, model)
-        rule = _match_rule(rules, default_rule, model, prompt_text)
+        rule = _match_rule(app.state.mock_rules, app.state.mock_default_rule, model, prompt_text)
         if rule is None:
             return JSONResponse(
                 status_code=400,
@@ -242,6 +244,27 @@ def build_app():
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse_stream(), media_type="text/event-stream")
+
+    @app.post("/mock/rules")
+    async def replace_mock_rules(request: Request):
+        """Replace the active mock rules at runtime (test scenarios)."""
+        if not _check_api_key(request, cfg.require_api_key):
+            return JSONResponse(
+                status_code=401,
+                content={"error": {"message": "Invalid API key", "type": "authentication_error"}},
+            )
+        try:
+            data = json.loads(await request.body())
+        except (TypeError, ValueError):
+            data = None
+        if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Expected a JSON object with a 'rules' array.", "type": "mock_error"}},
+            )
+        app.state.mock_rules = data["rules"]
+        app.state.mock_default_rule = data.get("default")
+        return {"loaded": len(app.state.mock_rules), "default": app.state.mock_default_rule is not None}
 
     return cfg, app
 

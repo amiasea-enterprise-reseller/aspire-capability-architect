@@ -41,6 +41,18 @@ public sealed class SearchCampaignWorkflowOptions : WorkflowOptions
     public string MockLlmModelName { get; set; } = "fake";
     public string MockLlmApiKey { get; set; } = "fake-key";
     public bool StartMockLlm { get; set; } = true;
+
+    public string ApiResourceName { get; set; } = "api";
+    public string ApiImageName { get; set; } = "amiasea/aspnetcore-host-api";
+    public bool StartApi { get; set; } = true;
+
+    public string UiResourceName { get; set; } = "ui";
+    public string UiImageName { get; set; } = "amiasea/blazor-host-ui";
+    public bool StartUi { get; set; } = true;
+
+    // Off, Basic, or Detailed. Applied to the API and hub containers as
+    // Telemetry__Level; the capabilities read it in AddResellerTelemetry.
+    public string TelemetryLevel { get; set; } = "Basic";
 }
 
 public sealed class SearchCampaignWorkflow(
@@ -52,6 +64,8 @@ public sealed class SearchCampaignWorkflow(
     private IResourceBuilder<ContainerResource>? _litellm;
     private IResourceBuilder<AzureAppConfigurationResource>? _appConfiguration;
     private IResourceBuilder<ContainerResource>? _hub;
+    private IResourceBuilder<ContainerResource>? _api;
+    private IResourceBuilder<ContainerResource>? _ui;
 
     public IResourceBuilder<AzureSqlDatabaseResource> Database => _dataWorkflow.Database;
 
@@ -70,6 +84,12 @@ public sealed class SearchCampaignWorkflow(
     public IResourceBuilder<AzureAppConfigurationResource> AppConfiguration =>
         _appConfiguration ?? throw new InvalidOperationException("Configure() has not run yet.");
 
+    public IResourceBuilder<ContainerResource> Api =>
+        _api ?? throw new InvalidOperationException("Configure() has not run yet.");
+
+    public IResourceBuilder<ContainerResource> Ui =>
+        _ui ?? throw new InvalidOperationException("Configure() has not run yet.");
+
     protected override void RegisterCommands()
     {
         RegisterStartCommand(
@@ -80,6 +100,8 @@ public sealed class SearchCampaignWorkflow(
 
                 string? mockLlmBaseUrl = null;
                 string? litellmBaseUrl = null;
+                string? apiGraphQlEndpoint = null;
+                string? uiUrl = null;
                 if (Options.StartMessagingAndHub && Options.StartLiteLlm)
                 {
                     if (Options.StartMockLlm)
@@ -90,6 +112,24 @@ public sealed class SearchCampaignWorkflow(
 
                     litellmBaseUrl = await LiteLlm.GetEndpoint("http")
                         .GetValueAsync(context.CancellationToken);
+                }
+
+                if (_api is not null)
+                {
+                    var apiEndpoint = await _api.GetEndpoint("graphql")
+                        .GetValueAsync(context.CancellationToken);
+                    apiGraphQlEndpoint = string.IsNullOrWhiteSpace(apiEndpoint)
+                        ? null
+                        : $"{apiEndpoint.TrimEnd('/')}/graphql";
+                }
+
+                if (_ui is not null)
+                {
+                    var uiEndpoint = await _ui.GetEndpoint("http")
+                        .GetValueAsync(context.CancellationToken);
+                    uiUrl = string.IsNullOrWhiteSpace(uiEndpoint)
+                        ? null
+                        : uiEndpoint.TrimEnd('/');
                 }
 
                 return CommandResults.Success(
@@ -103,6 +143,9 @@ public sealed class SearchCampaignWorkflow(
                             : null,
                         LiteLlmBaseUrl = litellmBaseUrl,
                         MockLlmBaseUrl = mockLlmBaseUrl,
+                        MockLlmApiKey = mockLlmBaseUrl is null ? null : Options.MockLlmApiKey,
+                        ApiGraphQlEndpoint = apiGraphQlEndpoint,
+                        UiUrl = uiUrl,
                         Messaging = Messaging.Resource.Name,
                         Hub = Hub.Resource.Name,
                         LiteLlm = Options.StartMessagingAndHub && Options.StartLiteLlm
@@ -159,7 +202,7 @@ public sealed class SearchCampaignWorkflow(
             Directory.CreateDirectory(tempConfigDir);
             var configContent = """
 model_list:
-  - model_name: listing-discovery
+  - model_name: default
     litellm_params:
       model: openai/fake
       api_base: os.environ/MOCK_LLM_API_BASE
@@ -203,8 +246,7 @@ general_settings:
                 .AddContainer(Options.LiteLlmResourceName, "ghcr.io/berriai/litellm:main-stable")
                 .WithBindMount(tempConfigDir, "/config", isReadOnly: true)
                 .WithResourceTypeDisplayName("LiteLLM Proxy")
-                .WithEnvironment("LITELLM_MASTER_KEY", Options.LiteLlmMasterKey)
-                .WithEnvironment("LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY", "true")
+                .WithEnvironment("LITELLM_MASTER_KEY", Options.MockLlmApiKey)
                 .WithHttpEndpoint(targetPort: 4000, name: "http")
                 .WithHttpHealthCheck("/health/liveliness")
                 .WithArgs("--config", "/config/config.test.yaml", "--port", "4000")
@@ -231,6 +273,9 @@ general_settings:
             .WithReference(_messaging)
             .WithReference(_appConfiguration!)
             .WithReference(Database)
+            .WithEnvironment("AppConfiguration__Endpoint", _appConfiguration!.Resource.ConnectionStringExpression)
+            .WithEnvironment("Telemetry__Level", Options.TelemetryLevel)
+            .WithOtlpExporter()
             .WithLifetime(ContainerLifetime.Session)
             .WithParentRelationship(this)
             .WithExplicitStart();
@@ -239,8 +284,70 @@ general_settings:
         {
             _hub
                 .WithEnvironment("LiteLLM__BaseUrl", LiteLlm.GetEndpoint("http"))
-                .WithEnvironment("AppConfiguration__Endpoint", _appConfiguration!.GetEndpoint("http"))
+                .WithEnvironment("LiteLLM__ApiKey", Options.MockLlmApiKey)
                 .WaitFor(LiteLlm);
+        }
+
+        if (Options.StartApi)
+        {
+            _api = Builder
+                .AddContainer(Options.ApiResourceName, Options.ApiImageName, Options.ImageTag)
+                .WithImageRegistry("ghcr.io")
+                .WithImagePullPolicy(ImagePullPolicy.Always)
+                .WithResourceTypeDisplayName("API")
+                .WithReference(Database)
+                .WithReference(_messaging!)
+                .WithReference(_appConfiguration!)
+                .WithEnvironment("AppConfiguration__Endpoint", _appConfiguration!.Resource.ConnectionStringExpression)
+                .WithEnvironment(context =>
+                {
+                    context.EnvironmentVariables["ASPNETCORE_URLS"] = "http://+:8080";
+                    context.EnvironmentVariables["ConnectionStrings__reseller"] = Database;
+                    context.EnvironmentVariables["Telemetry__Level"] = Options.TelemetryLevel;
+                })
+                .WithOtlpExporter()
+                .WithLifetime(ContainerLifetime.Session)
+                .WithParentRelationship(this)
+                .WithExplicitStart()
+                .WithHttpEndpoint(
+                    port: null,
+                    targetPort: 8080,
+                    name: "graphql")
+                .WithHttpHealthCheck("/health", endpointName: "graphql")
+                .WithUrlForEndpoint(
+                    "graphql",
+                    url =>
+                    {
+                        url.Url = "/graphql";
+                        url.DisplayText = "Search Campaign GraphQL";
+                    });
+        }
+
+        if (Options.StartUi && _api is not null)
+        {
+            _ui = Builder
+                .AddContainer(Options.UiResourceName, Options.UiImageName, Options.ImageTag)
+                .WithImageRegistry("ghcr.io")
+                .WithImagePullPolicy(ImagePullPolicy.Always)
+                .WithResourceTypeDisplayName("UI")
+                .WithEnvironment("ASPNETCORE_URLS", "http://+:8080")
+                .WithEnvironment(
+                    "Api__GraphQlEndpoint",
+                    ReferenceExpression.Create($"{_api.GetEndpoint("graphql")}/graphql"))
+                .WithLifetime(ContainerLifetime.Session)
+                .WithParentRelationship(this)
+                .WithExplicitStart()
+                .WithHttpEndpoint(
+                    port: null,
+                    targetPort: 8080,
+                    name: "http")
+                .WithHttpHealthCheck("/", endpointName: "http")
+                .WithUrlForEndpoint(
+                    "http",
+                    url =>
+                    {
+                        url.DisplayText = "Search Campaign UI";
+                    });
         }
     }
 
@@ -256,6 +363,46 @@ general_settings:
             .WithEnvironment("DOTNET_ENVIRONMENT", "Development")
             .WithEnvironment("SearchCampaign__ValuationThreshold", Options.ValuationThreshold.ToString("0.########", CultureInfo.InvariantCulture))
             .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true);
+
+        if (_api is not null)
+        {
+            _api = catalog.SourceKind switch
+            {
+                CapabilitySourceKind.SolutionFile => _api
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+                    .WithEnvironment("Configuration", "Debug")
+                    .WithEnvironment("CapabilityProjects", catalog.ApiReferenceList)
+                    .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true),
+                CapabilitySourceKind.LockFile => _api
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
+                    .WithEnvironment("Configuration", "Release")
+                    .WithEnvironment("CapabilityPackages", catalog.ApiReferenceList),
+                _ => throw new System.Diagnostics.UnreachableException(
+                    $"Unsupported source kind: {catalog.SourceKind}")
+            };
+        }
+
+        if (_ui is not null)
+        {
+            _ui = catalog.SourceKind switch
+            {
+                CapabilitySourceKind.SolutionFile => _ui
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+                    .WithEnvironment("Configuration", "Debug")
+                    .WithEnvironment("CapabilityProjects", catalog.UiReferenceList)
+                    .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true),
+                CapabilitySourceKind.LockFile => _ui
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
+                    .WithEnvironment("Configuration", "Release")
+                    .WithEnvironment("CapabilityPackages", catalog.UiReferenceList),
+                _ => throw new System.Diagnostics.UnreachableException(
+                    $"Unsupported source kind: {catalog.SourceKind}")
+            };
+        }
     }
 
     private async Task<string> GetConnectionStringAsync(CancellationToken cancellationToken)
@@ -279,22 +426,77 @@ general_settings:
 
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)
     {
+        var notifications = Services.GetRequiredService<ResourceNotificationService>();
+
+        // The API only needs connection strings to be allocated, not for the
+        // database, migrations, or messaging to be fully healthy. It probes
+        // dependency connectivity itself via /health and retries internally,
+        // so start it as soon as the resources are running.
+        await notifications.WaitForResourceAsync(
+            Database.Resource.Name,
+            KnownResourceStates.Running,
+            cancellationToken);
+
+        if (Options.StartMessagingAndHub)
+        {
+            await StartOnlyAsync(Messaging.Resource, "Failed to start Service Bus messaging.", cancellationToken);
+            await StartOnlyAsync(AppConfiguration.Resource, "Failed to start App Configuration.", cancellationToken);
+        }
+
+        if (_api is not null)
+        {
+            await StartOnlyAsync(_api.Resource, "Failed to start Search Campaign API.", cancellationToken);
+        }
+
+        // The UI is self-contained and tolerates an unhealthy API; its pages
+        // fall back to polling until the API responds.
+        if (_ui is not null)
+        {
+            await StartAndWaitAsync(_ui.Resource, "Failed to start Search Campaign UI.", cancellationToken);
+        }
+
         if (!Options.StartMessagingAndHub)
         {
             return;
         }
 
-        var infrastructure = Task.WhenAll(
-            StartAndWaitAsync(Messaging.Resource, "Failed to start Service Bus messaging.", cancellationToken),
-            StartAndWaitAsync(AppConfiguration.Resource, "Failed to start App Configuration.", cancellationToken));
-
-        var llm = Options.StartLiteLlm ? StartLlmAsync(cancellationToken) : Task.CompletedTask;
-
-        await Task.WhenAll(infrastructure, llm);
-
-        await _dataWorkflow.StartAsync(cancellationToken);
+        // Messaging must be healthy before workers can consume from it.
+        await Task.WhenAll(
+            WaitForHealthyAsync(Messaging.Resource, cancellationToken),
+            WaitForHealthyAsync(AppConfiguration.Resource, cancellationToken),
+            Options.StartLiteLlm ? StartLlmAsync(cancellationToken) : Task.CompletedTask);
 
         await StartAndWaitAsync(Hub.Resource, "Failed to start Hub workers.", cancellationToken);
+    }
+
+    private async Task StartOnlyAsync(IResource resource, string failureMessage, CancellationToken cancellationToken)
+    {
+        var commands = Services.GetRequiredService<ResourceCommandService>();
+
+        var result = await commands.ExecuteCommandAsync(
+            resource,
+            KnownResourceCommands.StartCommand,
+            cancellationToken: cancellationToken);
+
+        if (!result.Success)
+        {
+            throw new InvalidOperationException(result.Message ?? failureMessage);
+        }
+
+        var notifications = Services.GetRequiredService<ResourceNotificationService>();
+        await notifications.WaitForResourceAsync(
+            resource.Name,
+            KnownResourceStates.Running,
+            cancellationToken);
+    }
+
+    private async Task WaitForHealthyAsync(IResource resource, CancellationToken cancellationToken)
+    {
+        var notifications = Services.GetRequiredService<ResourceNotificationService>();
+        await notifications.WaitForResourceHealthyAsync(
+            resource.Name,
+            WaitBehavior.WaitOnResourceUnavailable,
+            cancellationToken);
     }
 
     private async Task StartLlmAsync(CancellationToken cancellationToken)
@@ -337,6 +539,16 @@ general_settings:
     {
         var commands = Services.GetRequiredService<ResourceCommandService>();
         var notifications = Services.GetRequiredService<ResourceNotificationService>();
+
+        if (_ui is not null)
+        {
+            await StopAndWaitBestEffortAsync(commands, notifications, _ui.Resource, cancellationToken);
+        }
+
+        if (_api is not null)
+        {
+            await StopAndWaitBestEffortAsync(commands, notifications, _api.Resource, cancellationToken);
+        }
 
         if (Options.StartMessagingAndHub)
         {

@@ -32,36 +32,41 @@ public static class AmiaseaWorkflowsExtensions
 
         var engine = new WorkflowEngine(builder);
 
-        // engine.AddWorkflow<SchemaGenWorkflow, SchemaGenWorkflowOptions>(opts =>
-        // {
-        //     opts.Name = "schema-gen";
-        //     opts.DisplayName = "GraphQL Schema Generation";
-        // });
+        // When SchemaGenOnly is set (e.g. --SchemaGenOnly true), only the schema-gen
+        // workflow is registered. Useful as a dev-time tool without spinning up the
+        // data infrastructure or search campaign workflows.
+        var schemaGenOnly = string.Equals(
+            builder.Configuration["SchemaGenOnly"], "true", StringComparison.OrdinalIgnoreCase);
 
-        engine.AddKeyedWorkflow<DataWorkflow, DataWorkflowOptions>("data", opts =>
+        if (schemaGenOnly)
         {
-            opts.Name = "data";
-            opts.DisplayName = "Data Infrastructure";
-            opts.IsInteractive = true;
-            opts.AutoStart = true;
-        });
-
-        engine.AddWorkflow<SearchCampaignWorkflow, SearchCampaignWorkflowOptions>(opts =>
+            engine.AddWorkflow<SchemaGenWorkflow, SchemaGenWorkflowOptions>(opts =>
+            {
+                opts.Name = "schema-gen";
+                opts.DisplayName = "GraphQL Schema Generation";
+            });
+        }
+        else
         {
-            opts.Name = "search-campaign";
-            opts.DisplayName = "Search Campaign";
-            opts.IsInteractive = true;
-        })
-        .WaitForWorkflow<DataWorkflow>("data");
+            engine.AddKeyedWorkflow<DataWorkflow, DataWorkflowOptions>("data", opts =>
+            {
+                opts.Name = "data";
+                opts.DisplayName = "Data Infrastructure";
+                opts.IsInteractive = true;
+                opts.AutoStart = true;
+            });
 
-        // engine.AddWorkflow<ApplicationWorkflow, ApplicationWorkflowOptions>(opts =>
-        // {
-        //     opts.Name = "application";
-        //     opts.DisplayName = "Application (API - UI)";
-        //     opts.IsInteractive = true;
-        // })
-        // .WaitForWorkflow<DataWorkflow>("data")
-        // .WaitForWorkflow<SchemaGenWorkflow>();
+            // No WaitForWorkflow<DataWorkflow>: the search-campaign workflow
+            // starts the API as soon as connection strings are allocated and
+            // lets the API probe dependency health itself. The data workflow
+            // still auto-starts SQL and migrations in the background.
+            engine.AddWorkflow<SearchCampaignWorkflow, SearchCampaignWorkflowOptions>(opts =>
+            {
+                opts.Name = "search-campaign";
+                opts.DisplayName = "Search Campaign";
+                opts.IsInteractive = true;
+            });
+        }
 
         engine.Initialize(builder.Services);
 
