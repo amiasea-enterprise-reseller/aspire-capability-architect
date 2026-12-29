@@ -28,7 +28,7 @@
   </ItemGroup>
   
   <ItemGroup>
-    <ProjectReference Include="..\..\..\..\amiasea-enterprise-solution-primitives\aspire-workflow-contract\src\Amiasea.Aspire.Workflow.Contract\Amiasea.Aspire.Workflow.Contract.csproj" />
+    <PackageReference Include="Amiasea.Aspire.Workflow.Contract" Version="1.0.11" />
   </ItemGroup>
 
   <ItemGroup>
