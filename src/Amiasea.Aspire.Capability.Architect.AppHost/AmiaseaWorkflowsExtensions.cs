@@ -60,10 +60,10 @@ public static class AmiaseaWorkflowsExtensions
             // starts the API as soon as connection strings are allocated and
             // lets the API probe dependency health itself. The data workflow
             // still auto-starts SQL and migrations in the background.
-            engine.AddWorkflow<SearchCampaignWorkflow, SearchCampaignWorkflowOptions>(opts =>
+            engine.AddWorkflow<ResellerWorkflow, ResellerWorkflowOptions>(opts =>
             {
-                opts.Name = "search-campaign";
-                opts.DisplayName = "Search Campaign";
+                opts.Name = "reseller";
+                opts.DisplayName = "Reseller";
                 opts.IsInteractive = true;
             });
         }

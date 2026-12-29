@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Amiasea.Aspire.Workflow;
 
-public sealed class SearchCampaignWorkflowOptions : WorkflowOptions
+public sealed class ResellerWorkflowOptions : WorkflowOptions
 {
     public string ImageTag { get; set; } = "latest";
     public string MessagingResourceName { get; set; } = "messaging";
@@ -57,8 +57,8 @@ public sealed class SearchCampaignWorkflowOptions : WorkflowOptions
     public string TelemetryLevel { get; set; } = "Basic";
 }
 
-public sealed class SearchCampaignWorkflow(
-    [FromKeyedServices("data")] DataWorkflow dataWorkflow) : WorkflowResource<SearchCampaignWorkflowOptions>
+public sealed class ResellerWorkflow(
+    [FromKeyedServices("data")] DataWorkflow dataWorkflow) : WorkflowResource<ResellerWorkflowOptions>
 {
     private readonly DataWorkflow _dataWorkflow = dataWorkflow;
     private IResourceBuilder<AzureServiceBusResource>? _messaging;
@@ -95,7 +95,7 @@ public sealed class SearchCampaignWorkflow(
     protected override void RegisterCommands()
     {
         RegisterStartCommand(
-            displayName: "Start Search Campaign Infrastructure",
+            displayName: "Start Reseller Infrastructure",
             customHandler: async context =>
             {
                 await StartAsync(context.CancellationToken);
@@ -135,7 +135,7 @@ public sealed class SearchCampaignWorkflow(
                 }
 
                 return CommandResults.Success(
-                    message: "Search campaign infrastructure is ready.",
+                    message: "Reseller infrastructure is ready.",
                     result: JsonSerializer.Serialize(new
                     {
                         ConnectionString = await GetConnectionStringAsync(context.CancellationToken),
@@ -168,7 +168,7 @@ public sealed class SearchCampaignWorkflow(
                     resultFormat: CommandResultFormat.Json);
             });
 
-        RegisterStopCommand(displayName: "Stop Search Campaign Infrastructure");
+        RegisterStopCommand(displayName: "Stop Reseller Infrastructure");
     }
 
     public override void Configure()
