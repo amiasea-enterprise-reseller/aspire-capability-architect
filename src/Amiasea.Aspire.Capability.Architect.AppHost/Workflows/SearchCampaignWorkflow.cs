@@ -4,7 +4,9 @@ using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
+using Azure.Data.AppConfiguration;
 using Amiasea.Aspire.Workflow.Contract;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Amiasea.Aspire.Workflow;
@@ -189,7 +191,13 @@ public sealed class SearchCampaignWorkflow(
             .WithExplicitStart();
 
         _appConfiguration = Builder.AddAzureAppConfiguration("appconfiguration")
-            .RunAsEmulator()
+            .RunAsEmulator(emulator => emulator
+                // The emulator disables HMAC by default, but the App Configuration SDK
+                // uses HMAC with Aspire's emulator credentials (Id=anonymous) when the
+                // connection string's Anonymous=True keyword is not understood.
+                .WithEnvironment("Tenant__HmacSha256Enabled", "true")
+                .WithEnvironment("Tenant__AccessKeys__0__Id", "anonymous")
+                .WithEnvironment("Tenant__AccessKeys__0__Secret", "abcdefghijklmnopqrstuvwxyz1234567890"))
             .WithParentRelationship(this)
             .WithExplicitStart();
 
@@ -466,7 +474,56 @@ general_settings:
             WaitForHealthyAsync(AppConfiguration.Resource, cancellationToken),
             Options.StartLiteLlm ? StartLlmAsync(cancellationToken) : Task.CompletedTask);
 
+        await SeedAppConfigurationAsync(cancellationToken);
+
         await StartAndWaitAsync(Hub.Resource, "Failed to start Hub workers.", cancellationToken);
+    }
+
+    /// <summary>
+    /// Seeds the AppHost's "Agents" and "Quartz" configuration sections into
+    /// App Configuration. Leaf keys are written using their full configuration
+    /// path (e.g. Agents:{Capability}:{Kind}:{Setting} or
+    /// Quartz:Jobs:{Job}:{Setting}), so nested jobs, triggers, and arrays
+    /// survive the round trip.
+    /// </summary>
+    private async Task SeedAppConfigurationAsync(CancellationToken cancellationToken)
+    {
+        var connectionString = await AppConfiguration.Resource.ConnectionStringExpression
+            .GetValueAsync(cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        var client = new ConfigurationClient(connectionString);
+
+        foreach (var sectionName in new[] { "Agents", "Quartz" })
+        {
+            await SeedSectionAsync(client, Builder.Configuration.GetSection(sectionName), cancellationToken);
+        }
+    }
+
+    private static async Task SeedSectionAsync(
+        ConfigurationClient client,
+        IConfigurationSection section,
+        CancellationToken cancellationToken)
+    {
+        foreach (var child in section.GetChildren())
+        {
+            if (child.GetChildren().Any())
+            {
+                await SeedSectionAsync(client, child, cancellationToken);
+            }
+            else
+            {
+                await client.SetConfigurationSettingAsync(
+                    child.Path,
+                    child.Value ?? string.Empty,
+                    null,
+                    cancellationToken);
+            }
+        }
     }
 
     private async Task StartOnlyAsync(IResource resource, string failureMessage, CancellationToken cancellationToken)
