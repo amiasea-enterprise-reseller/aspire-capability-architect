@@ -62,6 +62,8 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
           container
                   .WithImage("mssql/azure-sql-db-server", "latest")
                   .WithImageRegistry("mcr.microsoft.com")
+                  .WithEnvironment("ACCEPT_EULA", "Y")
+                  .WithEnvironment("SA_PASSWORD", "Reseller_Dev_Password_123!")
                   // .WithDataVolume()
                   .WithResourceTypeDisplayName("SQL Server")
                   .WithLifetime(ContainerLifetime.Session)
