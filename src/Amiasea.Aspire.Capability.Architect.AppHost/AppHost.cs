@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Aspire.Hosting;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
