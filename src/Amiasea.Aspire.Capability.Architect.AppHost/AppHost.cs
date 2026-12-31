@@ -8,12 +8,16 @@ var builder = DistributedApplication.CreateBuilder(args);
 builder.AddParameter("start-reseller-workflow", "true");
 builder.AddParameter("start-seed", "true");
 
-// Build the unique database connection string from your base server config
+// Build the unique database connection string from your base server config.
+// Replace 'localhost' with 'host.docker.internal' so Docker containers can
+// reach the SQL Server running on the host (post-start.sh launches sqldb on
+// the host's port 1433).
 var baseConnStr = builder.Configuration.GetConnectionString("sqlserver")
     ?? throw new InvalidOperationException("Missing ConnectionStrings:sqlserver");
 var uniqueDbName = $"appdb_{Guid.NewGuid():N}"[..14];
 
-var appDbCsb = new SqlConnectionStringBuilder(baseConnStr)
+var hostConnStr = baseConnStr.Replace("localhost", "host.docker.internal", StringComparison.OrdinalIgnoreCase);
+var appDbCsb = new SqlConnectionStringBuilder(hostConnStr)
 {
     InitialCatalog = uniqueDbName
 };
