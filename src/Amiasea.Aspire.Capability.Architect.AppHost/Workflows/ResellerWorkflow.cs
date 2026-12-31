@@ -4,9 +4,7 @@ using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
-using Azure.Data.AppConfiguration;
 using Amiasea.Aspire.Workflow.Contract;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Amiasea.Aspire.Workflow;
@@ -58,13 +56,14 @@ public sealed class ResellerWorkflowOptions : WorkflowOptions
 }
 
 public sealed class ResellerWorkflow(
-    [FromKeyedServices("data")] DataWorkflow dataWorkflow) : WorkflowResource<ResellerWorkflowOptions>
+    [FromKeyedServices("data")] DataWorkflow dataWorkflow,
+    [FromKeyedServices("appconfiguration")] AppConfigurationWorkflow appConfigurationWorkflow) : WorkflowResource<ResellerWorkflowOptions>
 {
     private readonly DataWorkflow _dataWorkflow = dataWorkflow;
+    private readonly AppConfigurationWorkflow _appConfigurationWorkflow = appConfigurationWorkflow;
     private IResourceBuilder<AzureServiceBusResource>? _messaging;
     private IResourceBuilder<ContainerResource>? _mockLlm;
     private IResourceBuilder<ContainerResource>? _litellm;
-    private IResourceBuilder<AzureAppConfigurationResource>? _appConfiguration;
     private IResourceBuilder<ContainerResource>? _hub;
     private IResourceBuilder<ContainerResource>? _api;
     private IResourceBuilder<ContainerResource>? _ui;
@@ -84,7 +83,7 @@ public sealed class ResellerWorkflow(
         _mockLlm ?? throw new InvalidOperationException("Configure() has not run yet.");
 
     public IResourceBuilder<AzureAppConfigurationResource> AppConfiguration =>
-        _appConfiguration ?? throw new InvalidOperationException("Configure() has not run yet.");
+        _appConfigurationWorkflow.AppConfiguration;
 
     public IResourceBuilder<ContainerResource> Api =>
         _api ?? throw new InvalidOperationException("Configure() has not run yet.");
@@ -122,7 +121,7 @@ public sealed class ResellerWorkflow(
                         .GetValueAsync(context.CancellationToken);
                     apiGraphQlEndpoint = string.IsNullOrWhiteSpace(apiEndpoint)
                         ? null
-                        : $"{apiEndpoint.TrimEnd('/')}/graphql";
+                        : $"{apiEndpoint.TrimEnd('/')}/graphql/search-campaign";
                 }
 
                 if (_ui is not null)
@@ -187,17 +186,6 @@ public sealed class ResellerWorkflow(
         }
 
         _messaging
-            .WithParentRelationship(this)
-            .WithExplicitStart();
-
-        _appConfiguration = Builder.AddAzureAppConfiguration("appconfiguration")
-            .RunAsEmulator(emulator => emulator
-                // The emulator disables HMAC by default, but the App Configuration SDK
-                // uses HMAC with Aspire's emulator credentials (Id=anonymous) when the
-                // connection string's Anonymous=True keyword is not understood.
-                .WithEnvironment("Tenant__HmacSha256Enabled", "true")
-                .WithEnvironment("Tenant__AccessKeys__0__Id", "anonymous")
-                .WithEnvironment("Tenant__AccessKeys__0__Secret", "abcdefghijklmnopqrstuvwxyz1234567890"))
             .WithParentRelationship(this)
             .WithExplicitStart();
 
@@ -279,9 +267,9 @@ general_settings:
             .WithImagePullPolicy(ImagePullPolicy.Always)
             .WithResourceTypeDisplayName("Hub Workers")
             .WithReference(_messaging)
-            .WithReference(_appConfiguration!)
+            .WithReference(_appConfigurationWorkflow.AppConfiguration!)
             .WithReference(Database)
-            .WithEnvironment("AppConfiguration__Endpoint", _appConfiguration!.Resource.ConnectionStringExpression)
+            .WithEnvironment("AppConfiguration__ConnectionString", _appConfigurationWorkflow.AppConfiguration.Resource.ConnectionStringExpression)
             .WithEnvironment("Telemetry__Level", Options.TelemetryLevel)
             .WithOtlpExporter()
             .WithLifetime(ContainerLifetime.Session)
@@ -305,8 +293,8 @@ general_settings:
                 .WithResourceTypeDisplayName("API")
                 .WithReference(Database)
                 .WithReference(_messaging!)
-                .WithReference(_appConfiguration!)
-                .WithEnvironment("AppConfiguration__Endpoint", _appConfiguration!.Resource.ConnectionStringExpression)
+                .WithReference(_appConfigurationWorkflow.AppConfiguration!)
+                .WithEnvironment("AppConfiguration__ConnectionString", _appConfigurationWorkflow.AppConfiguration.Resource.ConnectionStringExpression)
                 .WithEnvironment(context =>
                 {
                     context.EnvironmentVariables["ASPNETCORE_URLS"] = "http://+:8080";
@@ -326,7 +314,7 @@ general_settings:
                     "graphql",
                     url =>
                     {
-                        url.Url = "/graphql";
+                        url.Url = "/graphql/search-campaign";
                         url.DisplayText = "Search Campaign GraphQL";
                     });
         }
@@ -341,7 +329,10 @@ general_settings:
                 .WithEnvironment("ASPNETCORE_URLS", "http://+:8080")
                 .WithEnvironment(
                     "Api__GraphQlEndpoint",
-                    ReferenceExpression.Create($"{_api.GetEndpoint("graphql")}/graphql"))
+                    ReferenceExpression.Create($"{_api.GetEndpoint("graphql")}/graphql/search-campaign"))
+                .WithEnvironment(
+                    "AchievementExchange__GraphQlEndpoint",
+                    ReferenceExpression.Create($"{_api.GetEndpoint("graphql")}/graphql/achievement-exchange"))
                 .WithLifetime(ContainerLifetime.Session)
                 .WithParentRelationship(this)
                 .WithExplicitStart()
@@ -354,7 +345,8 @@ general_settings:
                     "http",
                     url =>
                     {
-                        url.DisplayText = "Search Campaign UI";
+                        url.Url = "/campaigns";
+                        url.DisplayText = "Blazor UI (Sourcing Entry)";
                     });
         }
     }
@@ -434,21 +426,13 @@ general_settings:
 
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)
     {
-        var notifications = Services.GetRequiredService<ResourceNotificationService>();
-
-        // The API only needs connection strings to be allocated, not for the
-        // database, migrations, or messaging to be fully healthy. It probes
-        // dependency connectivity itself via /health and retries internally,
-        // so start it as soon as the resources are running.
-        await notifications.WaitForResourceAsync(
-            Database.Resource.Name,
-            KnownResourceStates.Running,
-            cancellationToken);
-
+        // The API and UI have fallback and transport error handling, so start
+        // them without waiting for the database, migrations, or messaging to
+        // be fully healthy. They probe dependency connectivity themselves via
+        // /health and retries internally.
         if (Options.StartMessagingAndHub)
         {
             await StartOnlyAsync(Messaging.Resource, "Failed to start Service Bus messaging.", cancellationToken);
-            await StartOnlyAsync(AppConfiguration.Resource, "Failed to start App Configuration.", cancellationToken);
         }
 
         if (_api is not null)
@@ -460,7 +444,7 @@ general_settings:
         // fall back to polling until the API responds.
         if (_ui is not null)
         {
-            await StartAndWaitAsync(_ui.Resource, "Failed to start Search Campaign UI.", cancellationToken);
+            await StartOnlyAsync(_ui.Resource, "Failed to start Search Campaign UI.", cancellationToken);
         }
 
         if (!Options.StartMessagingAndHub)
@@ -474,56 +458,7 @@ general_settings:
             WaitForHealthyAsync(AppConfiguration.Resource, cancellationToken),
             Options.StartLiteLlm ? StartLlmAsync(cancellationToken) : Task.CompletedTask);
 
-        await SeedAppConfigurationAsync(cancellationToken);
-
         await StartAndWaitAsync(Hub.Resource, "Failed to start Hub workers.", cancellationToken);
-    }
-
-    /// <summary>
-    /// Seeds the AppHost's "Agents" and "Quartz" configuration sections into
-    /// App Configuration. Leaf keys are written using their full configuration
-    /// path (e.g. Agents:{Capability}:{Kind}:{Setting} or
-    /// Quartz:Jobs:{Job}:{Setting}), so nested jobs, triggers, and arrays
-    /// survive the round trip.
-    /// </summary>
-    private async Task SeedAppConfigurationAsync(CancellationToken cancellationToken)
-    {
-        var connectionString = await AppConfiguration.Resource.ConnectionStringExpression
-            .GetValueAsync(cancellationToken);
-
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
-        var client = new ConfigurationClient(connectionString);
-
-        foreach (var sectionName in new[] { "Agents", "Quartz" })
-        {
-            await SeedSectionAsync(client, Builder.Configuration.GetSection(sectionName), cancellationToken);
-        }
-    }
-
-    private static async Task SeedSectionAsync(
-        ConfigurationClient client,
-        IConfigurationSection section,
-        CancellationToken cancellationToken)
-    {
-        foreach (var child in section.GetChildren())
-        {
-            if (child.GetChildren().Any())
-            {
-                await SeedSectionAsync(client, child, cancellationToken);
-            }
-            else
-            {
-                await client.SetConfigurationSettingAsync(
-                    child.Path,
-                    child.Value ?? string.Empty,
-                    null,
-                    cancellationToken);
-            }
-        }
     }
 
     private async Task StartOnlyAsync(IResource resource, string failureMessage, CancellationToken cancellationToken)
@@ -619,11 +554,6 @@ general_settings:
                 {
                     await StopAndWaitBestEffortAsync(commands, notifications, MockLlm.Resource, cancellationToken);
                 }
-            }
-
-            if (_appConfiguration is not null)
-            {
-                await StopAndWaitBestEffortAsync(commands, notifications, _appConfiguration.Resource, cancellationToken);
             }
 
             var messagingResult = await commands.ExecuteCommandAsync(

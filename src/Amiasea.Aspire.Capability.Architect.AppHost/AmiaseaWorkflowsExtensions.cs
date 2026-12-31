@@ -56,15 +56,41 @@ public static class AmiaseaWorkflowsExtensions
                 opts.AutoStart = true;
             });
 
+            engine.AddKeyedWorkflow<AppConfigurationWorkflow, AppConfigurationWorkflowOptions>("appconfiguration", opts =>
+            {
+                opts.Name = "appconfiguration";
+                opts.DisplayName = "App Configuration";
+                opts.IsInteractive = true;
+                opts.AutoStart = true;
+            });
+
+            engine.AddKeyedWorkflow<SeedWorkflow, SeedWorkflowOptions>("seed", opts =>
+            {
+                opts.Name = "seed";
+                opts.DisplayName = "Seed";
+                opts.IsInteractive = true;
+                opts.AutoStart = !string.Equals(
+                    builder.Configuration["Parameters:start-seed"], "false", StringComparison.OrdinalIgnoreCase);
+            });
+
+            // ResellerWorkflow auto-starts by default (human users shouldn't have
+            // to start it manually). Pass --Parameters:start-reseller-workflow
+            // false to opt out (tests should either pass this argument or fix
+            // their fixtures to wait for logical readiness, not just started or
+            // healthy state).
+            var startResellerWorkflow = !string.Equals(
+                builder.Configuration["Parameters:start-reseller-workflow"], "false", StringComparison.OrdinalIgnoreCase);
+
             // No WaitForWorkflow<DataWorkflow>: the search-campaign workflow
             // starts the API as soon as connection strings are allocated and
             // lets the API probe dependency health itself. The data workflow
             // still auto-starts SQL and migrations in the background.
             engine.AddWorkflow<ResellerWorkflow, ResellerWorkflowOptions>(opts =>
             {
-                opts.Name = "reseller";
+                opts.Name = "reseller-workflow";
                 opts.DisplayName = "Reseller";
                 opts.IsInteractive = true;
+                opts.AutoStart = startResellerWorkflow;
             });
         }
 

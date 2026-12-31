@@ -177,15 +177,25 @@ public sealed class SchemaGenWorkflow : WorkflowResource<SchemaGenWorkflowOption
             fullStagingDir);
 
         var unmatchedSchemas = new HashSet<string>(generatedSchemas, StringComparer.OrdinalIgnoreCase);
+        var configuredClientProjects = catalog.ClientProjectDirectoriesByCapability
+            .Where(pair => File.Exists(Path.Combine(pair.Value, ".graphqlrc.json")))
+            .ToArray();
 
-        foreach (var (capabilityName, clientProjectDir) in catalog.ClientProjectDirectoriesByCapability)
+        foreach (var (capabilityName, clientProjectDir) in configuredClientProjects)
         {
+            using var graphqlConfig = JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(clientProjectDir, ".graphqlrc.json")));
+            var configuredSchemaName = Path.GetFileNameWithoutExtension(
+                graphqlConfig.RootElement.GetProperty("schema").GetString()
+                ?? throw new InvalidOperationException(
+                    $"Client project '{clientProjectDir}' has no schema configured in .graphqlrc.json."));
+
             var matchingSchemas = generatedSchemas
                 .Where(file =>
                 {
                     var schemaName = Path.GetFileNameWithoutExtension(file);
-                    return schemaName.Equals(capabilityName, StringComparison.OrdinalIgnoreCase)
-                        || schemaName.StartsWith($"{capabilityName}.", StringComparison.OrdinalIgnoreCase);
+                    return schemaName.Equals(configuredSchemaName, StringComparison.OrdinalIgnoreCase)
+                        || schemaName.StartsWith($"{configuredSchemaName}.", StringComparison.OrdinalIgnoreCase);
                 })
                 .ToArray();
 
@@ -193,7 +203,7 @@ public sealed class SchemaGenWorkflow : WorkflowResource<SchemaGenWorkflowOption
             {
                 throw new InvalidOperationException(
                     $"Convention violation: No generated GraphQL schema matched capability '{capabilityName}'. " +
-                    $"Expected '{capabilityName}.graphql' or '{capabilityName}.*.graphql'.");
+                    $"Expected '{configuredSchemaName}.graphql' or '{configuredSchemaName}.*.graphql'.");
             }
 
             var targetSchemasDir = Path.Combine(clientProjectDir, "Schemas");
@@ -229,7 +239,7 @@ public sealed class SchemaGenWorkflow : WorkflowResource<SchemaGenWorkflowOption
 
         logger.LogInformation(
             "Schema distribution completed for {ClientCount} client project(s).",
-            catalog.ClientProjectDirectoriesByCapability.Count);
+            configuredClientProjects.Length);
     }
 
     public string[] GetDistributedSchemaFiles()

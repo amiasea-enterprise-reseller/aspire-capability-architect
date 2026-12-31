@@ -37,11 +37,35 @@
       }
     },
     {
+      "name": "listing-qualification",
+      "contains": ["qualification assistant"],
+      "response": {
+        "isQualified": true,
+        "reason": "Mock qualification: listing qualifies for resale."
+      }
+    },
+    {
       "name": "listing-valuation",
       "contains": ["valuation assistant"],
       "response": {
         "value": 350.0,
         "justification": "Mock valuation: estimated resale value."
+      }
+    },
+    {
+      "name": "acquisition-playbook-strategy",
+      "contains": ["playbook strategy assistant"],
+      "response": {
+        "playbookType": "Standard",
+        "reason": "Mock playbook strategy: defaulting to Standard acquisition playbook."
+      }
+    },
+    {
+      "name": "acquisition-approval",
+      "contains": ["acquisition approval assistant"],
+      "response": {
+        "approved": true,
+        "reason": "Mock approval: listing approved to proceed with selected playbook."
       }
     }
   ]
