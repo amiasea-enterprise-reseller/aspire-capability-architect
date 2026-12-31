@@ -13,7 +13,7 @@ public static class AmiaseaWorkflowsExtensions
 {
     public static IDistributedApplicationBuilder AddAmiaseaWorkflows(
         this IDistributedApplicationBuilder builder,
-        IResourceBuilder<ConnectionStringResource> appDb)
+        IResourceBuilder<IResourceWithConnectionString> appDb)
     {
         // Normal DI registrations – the whole point of Option 1
         builder.Services

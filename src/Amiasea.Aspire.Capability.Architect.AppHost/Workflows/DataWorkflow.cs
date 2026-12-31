@@ -17,7 +17,7 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
 {
   private IResourceBuilder<ContainerResource> Migration { get; set; } = null!;
 
-  public IResourceBuilder<ConnectionStringResource> Database { get; private set; } = null!;
+  public IResourceBuilder<IResourceWithConnectionString> Database { get; private set; } = null!;
 
   protected override void RegisterCommands()
   {
@@ -49,7 +49,7 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
     // Use the shared external SQL connection string with a unique database per AppHost run.
     // The appDb resource is registered in AppHost.cs and passed via builder properties.
     Database = Builder.Properties.TryGetValue("AppDb", out var appDb)
-        ? (IResourceBuilder<ConnectionStringResource>)appDb
+        ? (IResourceBuilder<IResourceWithConnectionString>)appDb
         : Builder.AddConnectionString("appdb");
 
     var containerName = ServiceKey is null
