@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
-using Aspire.Hosting.Azure;
 using Amiasea.Aspire.Workflow.Contract;
 using Microsoft.Extensions.DependencyInjection;
 using JasperFx.Core;
@@ -16,10 +15,9 @@ public sealed class DataWorkflowOptions : WorkflowOptions
 
 public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
 {
-  private IResourceBuilder<AzureSqlServerResource> Sql { get; set; } = null!;
   private IResourceBuilder<ContainerResource> Migration { get; set; } = null!;
 
-  public IResourceBuilder<AzureSqlDatabaseResource> Database { get; private set; } = null!;
+  public IResourceBuilder<ConnectionStringResource> Database { get; private set; } = null!;
 
   protected override void RegisterCommands()
   {
@@ -48,30 +46,11 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
   /// </summary>
   public override void Configure()
   {
-    var sqlName = ServiceKey is null or "data"
-        ? "sql"
-        : $"sql-{ServiceKey.ToString()!.PascalToKebabCase()}";
-
-    var dbName = ServiceKey is null or "data"
-        ? "reseller"
-        : $"reseller-{ServiceKey.ToString()!.PascalToKebabCase()}";
-
-    Sql = Builder.AddAzureSqlServer(sqlName)
-        .RunAsContainer(container =>
-        {
-          container
-                  .WithImage("mssql/azure-sql-db-server", "latest")
-                  .WithImageRegistry("mcr.microsoft.com")
-                  .WithEnvironment("ACCEPT_EULA", "Y")
-                  .WithEnvironment("SA_PASSWORD", "Reseller_Dev_Password_123!")
-                  // .WithDataVolume()
-                  .WithResourceTypeDisplayName("SQL Server")
-                  .WithLifetime(ContainerLifetime.Session)
-                  .WithParentRelationship(this)
-                  .WithExplicitStart();
-        });
-
-    Database = Sql.AddDatabase(dbName);
+    // Use the shared external SQL connection string with a unique database per AppHost run.
+    // The appDb resource is registered in AppHost.cs and passed via builder properties.
+    Database = Builder.Properties.TryGetValue("AppDb", out var appDb)
+        ? (IResourceBuilder<ConnectionStringResource>)appDb
+        : Builder.AddConnectionString("appdb");
 
     var containerName = ServiceKey is null
         ? "migrations"
@@ -87,8 +66,7 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
         .WithEnvironment("SQL_CONNECTION_STRING", Database)
         .WithLifetime(ContainerLifetime.Session)
         .WithParentRelationship(this)
-        .WithExplicitStart()
-        .WaitFor(Database);
+        .WithExplicitStart();
   }
 
   /// <summary>
@@ -137,42 +115,11 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
       var commands = Services.GetRequiredService<ResourceCommandService>();
       var notifications = Services.GetRequiredService<ResourceNotificationService>();
 
-      // 1. Start SQL Server and wait until running and healthy.
-      var sqlResult = await commands.ExecuteCommandAsync(
-          Sql.Resource,
-          KnownResourceCommands.StartCommand,
-          cancellationToken: cancellationToken);
-
-      if (!sqlResult.Success)
-      {
-          throw new InvalidOperationException(
-              sqlResult.Message ?? "Failed to start SQL Server.");
-      }
-
-      await notifications.WaitForResourceAsync(
-          Sql.Resource.Name,
-          KnownResourceStates.Running,
-          cancellationToken);
-
-      await notifications.WaitForResourceHealthyAsync(
-          Sql.Resource.Name,
-          WaitBehavior.WaitOnResourceUnavailable,
-          cancellationToken);
-
-      // 2. Ensure the logical database resource is running, healthy, and has a valid connection string.
-      await notifications.WaitForResourceAsync(
-          Database.Resource.Name,
-          KnownResourceStates.Running,
-          cancellationToken);
-
-      await notifications.WaitForResourceHealthyAsync(
-          Database.Resource.Name,
-          WaitBehavior.WaitOnResourceUnavailable,
-          cancellationToken);
-
+      // The connection string is immediately available from the external SQL Server.
+      // No SQL container to start or health-check.
       _ = await GetConnectionStringAsync(cancellationToken);
 
-      // 3. Run database migrations and wait for completion.
+      // Run database migrations and wait for completion.
       var migrationResult = await commands.ExecuteCommandAsync(
           Migration.Resource,
           KnownResourceCommands.StartCommand,
@@ -203,7 +150,6 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
   protected override async Task StopCoreAsync(CancellationToken cancellationToken)
   {
       var commands = Services.GetRequiredService<ResourceCommandService>();
-      var notifications = Services.GetRequiredService<ResourceNotificationService>();
 
       // Migration is a one-shot container; ignore stop failures if it has already exited/finished.
       try
@@ -216,21 +162,6 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
       catch
       {
           // Already stopped or not running.
-      }
-
-      var sqlResult = await commands.ExecuteCommandAsync(
-          Sql.Resource,
-          KnownResourceCommands.StopCommand,
-          cancellationToken: cancellationToken);
-
-      if (sqlResult.Success)
-      {
-          await notifications.WaitForResourceAsync(
-              Sql.Resource.Name,
-              e => e.Snapshot.State?.Text is null ||
-                  e.Snapshot.State.Text == KnownResourceStates.NotStarted ||
-                  KnownResourceStates.TerminalStates.Contains(e.Snapshot.State.Text),
-              cancellationToken);
       }
   }
 }

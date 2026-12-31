@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -11,7 +12,8 @@ namespace Amiasea.Aspire.Workflow;
 public static class AmiaseaWorkflowsExtensions
 {
     public static IDistributedApplicationBuilder AddAmiaseaWorkflows(
-        this IDistributedApplicationBuilder builder)
+        this IDistributedApplicationBuilder builder,
+        IResourceBuilder<ConnectionStringResource> appDb)
     {
         // Normal DI registrations – the whole point of Option 1
         builder.Services
@@ -20,6 +22,9 @@ public static class AmiaseaWorkflowsExtensions
             .ValidateDataAnnotations();
 
         builder.Services.AddSingleton<CapabilityCatalog>();
+
+        // Expose the appDb connection string resource to DataWorkflow via builder properties.
+        builder.Properties["AppDb"] = appDb;
 
         builder.AddParameter("nuget-config-path");
 

@@ -68,7 +68,7 @@ public sealed class ResellerWorkflow(
     private IResourceBuilder<ContainerResource>? _api;
     private IResourceBuilder<ContainerResource>? _ui;
 
-    public IResourceBuilder<AzureSqlDatabaseResource> Database => _dataWorkflow.Database;
+    public IResourceBuilder<ConnectionStringResource> Database => _dataWorkflow.Database;
 
     public IResourceBuilder<AzureServiceBusResource> Messaging =>
         _messaging ?? throw new InvalidOperationException("Configure() has not run yet.");
