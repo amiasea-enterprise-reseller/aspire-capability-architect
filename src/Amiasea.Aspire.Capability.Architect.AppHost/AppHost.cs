@@ -19,11 +19,26 @@ var uniqueDbName = $"appdb_{Guid.NewGuid():N}"[..14];
 
 var hostConnStr = baseConnStr.Replace("localhost", "host.docker.internal", StringComparison.OrdinalIgnoreCase);
 
-// Server connection string for the health check: keep 'localhost' so the
-// Aspire host process (not running in a container) can reach SQL Server.
-// Points to master by default — health check succeeds as soon as SQL Server
-// accepts connections, before the randomized DB exists.
-var serverCsb = new SqlConnectionStringBuilder(baseConnStr);
+// Determine whether the AppHost process itself is running inside a container
+// (e.g., DevContainer/Codespace) or directly on the host machine.
+var isInContainer = string.Equals(
+    Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+
+// Server connection string for the health check executed by the AppHost process:
+// - Inside a DevContainer/Codespace, use 'host.docker.internal' to reach sibling containers.
+// - On a local host OS, use '127.0.0.1' instead of 'localhost' to avoid IPv6 (::1) resolution
+//   mismatches with Docker port bindings, and explicitly target 'master'.
+var healthCheckConnStr = isInContainer
+    ? hostConnStr
+    : baseConnStr.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
+
+var serverCsb = new SqlConnectionStringBuilder(healthCheckConnStr)
+{
+    InitialCatalog = "master",
+    TrustServerCertificate = true
+};
 
 // App connection string (unique database per AppHost run, host-reachable from containers).
 var appDbCsb = new SqlConnectionStringBuilder(hostConnStr)
