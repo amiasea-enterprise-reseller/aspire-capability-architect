@@ -1,24 +1,33 @@
 using Amiasea.Aspire.Workflow;
 using Aspire.Hosting;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
 builder.AddParameter("start-reseller-workflow", "true");
 builder.AddParameter("start-seed", "true");
 
-// Read the shared SQL Server connection string from config, generate a unique
-// database name for this AppHost run, and expose it as a connection string
-// resource instead of spinning up a SQL Server container for every instance.
+// 1. Build the unique database connection string from your base server config
 var baseConnStr = builder.Configuration.GetConnectionString("sqlserver")
     ?? throw new InvalidOperationException("Missing ConnectionStrings:sqlserver");
 var uniqueDbName = $"appdb_{Guid.NewGuid():N}"[..14];
-var csb = new SqlConnectionStringBuilder(baseConnStr)
+
+var serverCsb = new SqlConnectionStringBuilder(baseConnStr); // Points to 'master' by default
+var appDbCsb = new SqlConnectionStringBuilder(baseConnStr)
 {
     InitialCatalog = uniqueDbName
 };
-builder.Configuration["ConnectionStrings:appdb"] = csb.ConnectionString;
-var appDb = builder.AddConnectionString("appdb");
+
+// 2. Register the health check against the SQL Server instance ('master')
+const string sqlHealthCheckName = "external-sql-health";
+builder.Services.AddHealthChecks()
+    .AddSqlServer(connectionString: serverCsb.ConnectionString, name: sqlHealthCheckName);
+
+// 3. Expose the randomized DB connection string and attach the health check
+builder.Configuration["ConnectionStrings:appdb"] = appDbCsb.ConnectionString;
+var appDb = builder.AddConnectionString("appdb")
+    .WithHealthCheck(sqlHealthCheckName);
 
 builder.AddAmiaseaWorkflows(appDb);
 
