@@ -23,12 +23,12 @@ public static class AmiaseaWorkflowsExtensions
 
         builder.Services.AddSingleton<CapabilityCatalog>();
 
-        builder.AddParameter("nuget-config-path");
+        builder.AddParameter("nugetConfigPath");
 
         builder.Services.AddSingleton(sp =>
         {
-            var path = sp.GetRequiredService<IConfiguration>()["Parameters:nuget-config-path"]
-                ?? throw new InvalidOperationException("Parameter 'nuget-config-path' is required.");
+            var path = sp.GetRequiredService<IConfiguration>()["Parameters:nugetConfigPath"]
+                ?? throw new InvalidOperationException("Parameter 'nugetConfigPath' is required.");
             return new NuGetConfigPath(path);
         });
 
