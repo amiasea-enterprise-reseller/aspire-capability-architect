@@ -23,9 +23,6 @@ public static class AmiaseaWorkflowsExtensions
 
         builder.Services.AddSingleton<CapabilityCatalog>();
 
-        // Expose the appDb connection string resource to DataWorkflow via builder properties.
-        builder.Properties["AppDb"] = appDb;
-
         builder.AddParameter("nuget-config-path");
 
         builder.Services.AddSingleton(sp =>
@@ -59,6 +56,7 @@ public static class AmiaseaWorkflowsExtensions
                 opts.DisplayName = "Data Infrastructure";
                 opts.IsInteractive = true;
                 opts.AutoStart = true;
+                opts.AppDb = appDb;
             });
 
             engine.AddKeyedWorkflow<AppConfigurationWorkflow, AppConfigurationWorkflowOptions>("appconfiguration", opts =>

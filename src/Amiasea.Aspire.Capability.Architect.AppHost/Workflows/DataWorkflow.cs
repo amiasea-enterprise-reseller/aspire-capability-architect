@@ -11,6 +11,7 @@ namespace Amiasea.Aspire.Workflow;
 public sealed class DataWorkflowOptions : WorkflowOptions
 {
   public string ImageTag { get; set; } = "latest";
+  public IResourceBuilder<IResourceWithConnectionString> AppDb { get; set; } = null!;
 }
 
 public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
@@ -47,10 +48,8 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
   public override void Configure()
   {
     // Use the shared external SQL connection string with a unique database per AppHost run.
-    // The appDb resource is registered in AppHost.cs and passed via builder properties.
-    Database = Builder.Properties.TryGetValue("AppDb", out var appDb)
-        ? (IResourceBuilder<IResourceWithConnectionString>)appDb
-        : Builder.AddConnectionString("appdb");
+    // The appDb resource is registered in AppHost.cs and passed via DataWorkflowOptions.
+    Database = Options.AppDb;
 
     var containerName = ServiceKey is null
         ? "migrations"
