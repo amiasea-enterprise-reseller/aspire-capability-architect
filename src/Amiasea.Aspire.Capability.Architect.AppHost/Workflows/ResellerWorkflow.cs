@@ -271,6 +271,9 @@ general_settings:
             .WithReference(Database)
             .WithEnvironment("AppConfiguration__ConnectionString", _appConfigurationWorkflow.AppConfiguration.Resource.ConnectionStringExpression)
             .WithEnvironment("Telemetry__Level", Options.TelemetryLevel)
+            // Linux Docker does not inject host.docker.internal into child containers;
+            // map it to the host gateway so the hub can reach the externally-published SQL.
+            .WithContainerRuntimeArgs(args => args.Args.Add("--add-host=host.docker.internal:host-gateway"))
             .WithOtlpExporter()
             .WithLifetime(ContainerLifetime.Session)
             .WithParentRelationship(this)
@@ -301,6 +304,9 @@ general_settings:
                     context.EnvironmentVariables["ConnectionStrings__reseller"] = Database;
                     context.EnvironmentVariables["Telemetry__Level"] = Options.TelemetryLevel;
                 })
+                // Linux Docker does not inject host.docker.internal into child containers;
+                // map it to the host gateway so the API can reach the externally-published SQL.
+                .WithContainerRuntimeArgs(args => args.Args.Add("--add-host=host.docker.internal:host-gateway"))
                 .WithOtlpExporter()
                 .WithLifetime(ContainerLifetime.Session)
                 .WithParentRelationship(this)

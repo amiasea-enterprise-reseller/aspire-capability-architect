@@ -62,6 +62,10 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
         .WithImageRegistry("ghcr.io")
         .WithImagePullPolicy(ImagePullPolicy.Always)
         .WithResourceTypeDisplayName("Database Migrations")
+        // Linux Docker does not inject host.docker.internal into child containers;
+        // map it to the host gateway so the migration container can reach the
+        // externally-published SQL Server (sqldb listens on 0.0.0.0:1433).
+        .WithContainerRuntimeArgs(args => args.Args.Add("--add-host=host.docker.internal:host-gateway"))
         .WithEnvironment("SQL_CONNECTION_STRING", Database)
         .WithLifetime(ContainerLifetime.Session)
         .WithParentRelationship(this)
