@@ -31,3 +31,33 @@ An interactive dashboard reset (wipe, confirm, per-level overrides) is designed 
 - `Configure()` on a workflow only registers resources. Resolve `CapabilityCatalog` and other services in `ConfigureResources`.
 - Keep `CapabilityCatalog.SeedReferences` unused for the holistic seeder. `SeedWorkflow` runs `dev-seeding` directly.
 - Schema generation mounts `capabilities/` read-write. The other hosts mount it read-only.
+
+## SQL Server connection string topology
+
+SQL Server is not managed by Aspire. It runs as an external Docker container (`sqldb`) started separately — via `post-start.sh` in a Codespace, or manually on a local machine. `AppHost.cs` reads `ConnectionStrings:sqlserver` and derives three variants from it:
+
+| Variant | Used by | How it's built |
+| --- | --- | --- |
+| `appDbCsb` (Docker-facing) | Migration container, hub, API | Replace `localhost`/`127.0.0.1` → `host.docker.internal` |
+| `appDbHostCsb` (host-facing) | Seeder (`DotnetProject`, runs as a host process) | Uses `baseConnStr` on local, `hostConnStr` in Codespace (`isInContainer`) |
+| `healthCheckConnStr` | AppHost health check (runs in host process) | Replace `localhost` → `127.0.0.1` on local; use `hostConnStr` in Codespace |
+
+The database name is randomized per AppHost run (`appdb_{guid}`). It is passed through `DataWorkflowOptions` — never stored in `IConfiguration` — because multiple AppHost instances can run in parallel and would overwrite each other's config key. `DataWorkflow.StopCoreAsync` drops the database on shutdown.
+
+**Local machine gotcha**: `localhost` on Windows resolves to `::1` (IPv6), but the `sqldb` container binds only on `127.0.0.1`. Set `ConnectionStrings:sqlserver` in user secrets to use `127.0.0.1` explicitly:
+
+```
+dotnet user-secrets set "ConnectionStrings:sqlserver" "Server=127.0.0.1,1433;User Id=sa;Password=YourStrongPassword!;TrustServerCertificate=True" --project <AppHost.csproj>
+```
+
+`appsettings.json` keeps `localhost` for Codespace compatibility. The user secret overrides it locally.
+
+**`WithEnvironment` gotcha**: passing an `IResourceBuilder<IResourceWithConnectionString>` directly to `WithEnvironment` silently resolves to the `string?` overload (calling `.ToString()`) and produces an empty value. Always use `.Resource.ConnectionStringExpression`:
+
+```csharp
+// Wrong — compiles but injects empty string:
+.WithEnvironment("SQL_CONNECTION_STRING", Database)
+
+// Correct:
+.WithEnvironment("SQL_CONNECTION_STRING", Database.Resource.ConnectionStringExpression)
+```

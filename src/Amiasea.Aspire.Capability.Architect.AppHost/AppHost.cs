@@ -17,7 +17,9 @@ var baseConnStr = builder.Configuration.GetConnectionString("sqlserver")
     ?? throw new InvalidOperationException("Missing ConnectionStrings:sqlserver");
 var uniqueDbName = $"appdb_{Guid.NewGuid():N}"[..14];
 
-var hostConnStr = baseConnStr.Replace("localhost", "host.docker.internal", StringComparison.OrdinalIgnoreCase);
+var hostConnStr = baseConnStr
+    .Replace("localhost", "host.docker.internal", StringComparison.OrdinalIgnoreCase)
+    .Replace("127.0.0.1", "host.docker.internal", StringComparison.OrdinalIgnoreCase);
 
 // Determine whether the AppHost process itself is running inside a container
 // (e.g., DevContainer/Codespace) or directly on the host machine.
@@ -32,7 +34,8 @@ var isInContainer = string.Equals(
 //   mismatches with Docker port bindings, and explicitly target 'master'.
 var healthCheckConnStr = isInContainer
     ? hostConnStr
-    : baseConnStr.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
+    : baseConnStr
+        .Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
 
 var serverCsb = new SqlConnectionStringBuilder(healthCheckConnStr)
 {
@@ -40,8 +43,17 @@ var serverCsb = new SqlConnectionStringBuilder(healthCheckConnStr)
     TrustServerCertificate = true
 };
 
-// App connection string (unique database per AppHost run, host-reachable from containers).
+// App connection string for Docker containers (host.docker.internal so they can reach the host SQL Server).
 var appDbCsb = new SqlConnectionStringBuilder(hostConnStr)
+{
+    InitialCatalog = uniqueDbName
+};
+
+// App connection string for host processes (e.g. the seeder): same unique database,
+// but using the original localhost address rather than host.docker.internal.
+// Passed directly through options — not stored in configuration — because each
+// AppHost instance gets its own uniqueDbName and multiple instances can run in parallel.
+var appDbHostCsb = new SqlConnectionStringBuilder(isInContainer ? hostConnStr : baseConnStr)
 {
     InitialCatalog = uniqueDbName
 };
@@ -51,11 +63,10 @@ const string sqlHealthCheckName = "external-sql-health";
 builder.Services.AddHealthChecks()
     .AddSqlServer(connectionString: serverCsb.ConnectionString, name: sqlHealthCheckName);
 
-// Expose the randomized DB connection string resource with the health check attached.
 builder.Configuration["ConnectionStrings:appdb"] = appDbCsb.ConnectionString;
 var appDb = builder.AddConnectionString("appdb")
     .WithHealthCheck(sqlHealthCheckName);
 
-builder.AddAmiaseaWorkflows(appDb);
+builder.AddAmiaseaWorkflows(appDb, appDbHostCsb.ConnectionString);
 
 builder.Build().Run();

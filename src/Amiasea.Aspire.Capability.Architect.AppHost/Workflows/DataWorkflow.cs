@@ -2,6 +2,7 @@ using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Amiasea.Aspire.Workflow.Contract;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using JasperFx.Core;
 
@@ -12,6 +13,7 @@ public sealed class DataWorkflowOptions : WorkflowOptions
 {
   public string ImageTag { get; set; } = "latest";
   public IResourceBuilder<IResourceWithConnectionString> AppDb { get; set; } = null!;
+  public string AppDbHostConnectionString { get; set; } = null!;
 }
 
 public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
@@ -19,6 +21,8 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
   private IResourceBuilder<ContainerResource> Migration { get; set; } = null!;
 
   public IResourceBuilder<IResourceWithConnectionString> Database { get; private set; } = null!;
+  public string HostConnectionString => Options.AppDbHostConnectionString
+      ?? throw new InvalidOperationException("AppDbHostConnectionString was not set on DataWorkflowOptions.");
 
   protected override void RegisterCommands()
   {
@@ -66,7 +70,7 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
         // map it to the host gateway so the migration container can reach the
         // externally-published SQL Server (sqldb listens on 0.0.0.0:1433).
         .WithContainerRuntimeArgs(args => args.Args.Add("--add-host=host.docker.internal:host-gateway"))
-        .WithEnvironment("SQL_CONNECTION_STRING", Database)
+        .WithEnvironment("SQL_CONNECTION_STRING", Database.Resource.ConnectionStringExpression)
         .WithLifetime(ContainerLifetime.Session)
         .WithParentRelationship(this)
         .WithExplicitStart();
@@ -79,19 +83,19 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
   protected override void ConfigureResources(IServiceProvider services)
   {
     var catalog = services.GetRequiredService<CapabilityCatalog>();
-    var nugetConfig = services.GetRequiredService<NuGetConfigPath>();
+    var nugetAuthToken = services.GetRequiredService<NuGetAuthToken>();
 
     Migration = catalog.SourceKind switch
     {
       CapabilitySourceKind.SolutionFile => Migration
-          .WithNuGetConfig(nugetConfig.Value)
+          .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
           .WithEnvironment("MigrationProjects", catalog.MigrationReferenceList)
           .WithEnvironment("UseArtifactsOutput", "true")
           .WithEnvironment("ArtifactsPath", "/tmp/artifacts")
           .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true),
 
       CapabilitySourceKind.LockFile => Migration
-          .WithNuGetConfig(nugetConfig.Value)
+          .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
           .WithEnvironment("MigrationPackages", catalog.MigrationReferenceList),
 
       _ => throw new System.Diagnostics.UnreachableException(
@@ -165,6 +169,36 @@ public sealed class DataWorkflow : WorkflowResource<DataWorkflowOptions>
       catch
       {
           // Already stopped or not running.
+      }
+
+      // Drop the per-run database. Use the host-facing connection string against master,
+      // then issue DROP DATABASE. Failures are best-effort — a missing or already-dropped
+      // database should not block shutdown.
+      try
+      {
+          var csb = new SqlConnectionStringBuilder(Options.AppDbHostConnectionString)
+          {
+              InitialCatalog = "master",
+              TrustServerCertificate = true
+          };
+
+          await using var connection = new SqlConnection(csb.ConnectionString);
+          await connection.OpenAsync(cancellationToken);
+
+          var dbName = new SqlConnectionStringBuilder(Options.AppDbHostConnectionString).InitialCatalog;
+          var cmd = connection.CreateCommand();
+          cmd.CommandText = $"""
+              IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{dbName}')
+              BEGIN
+                  ALTER DATABASE [{dbName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                  DROP DATABASE [{dbName}];
+              END
+              """;
+          await cmd.ExecuteNonQueryAsync(cancellationToken);
+      }
+      catch
+      {
+          // Best-effort cleanup — do not fail shutdown if drop fails.
       }
   }
 }

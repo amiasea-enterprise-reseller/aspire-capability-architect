@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Amiasea.Aspire.Workflow.Contract;
@@ -13,7 +12,8 @@ public static class AmiaseaWorkflowsExtensions
 {
     public static IDistributedApplicationBuilder AddAmiaseaWorkflows(
         this IDistributedApplicationBuilder builder,
-        IResourceBuilder<IResourceWithConnectionString> appDb)
+        IResourceBuilder<IResourceWithConnectionString> appDb,
+        string appDbHostConnectionString)
     {
         // Normal DI registrations – the whole point of Option 1
         builder.Services
@@ -23,13 +23,11 @@ public static class AmiaseaWorkflowsExtensions
 
         builder.Services.AddSingleton<CapabilityCatalog>();
 
-        builder.AddParameter("nugetConfigPath");
-
         builder.Services.AddSingleton(sp =>
         {
-            var path = sp.GetRequiredService<IConfiguration>()["Parameters:nugetConfigPath"]
-                ?? throw new InvalidOperationException("Parameter 'nugetConfigPath' is required.");
-            return new NuGetConfigPath(path);
+            var token = Environment.GetEnvironmentVariable("NUGET_AUTH_TOKEN")
+                ?? throw new InvalidOperationException("Environment variable 'NUGET_AUTH_TOKEN' is required.");
+            return new NuGetAuthToken(token);
         });
 
         var engine = new WorkflowEngine(builder);
@@ -57,6 +55,7 @@ public static class AmiaseaWorkflowsExtensions
                 opts.IsInteractive = true;
                 opts.AutoStart = true;
                 opts.AppDb = appDb;
+                opts.AppDbHostConnectionString = appDbHostConnectionString;
             });
 
             engine.AddKeyedWorkflow<AppConfigurationWorkflow, AppConfigurationWorkflowOptions>("appconfiguration", opts =>
@@ -74,7 +73,9 @@ public static class AmiaseaWorkflowsExtensions
                 opts.IsInteractive = true;
                 opts.AutoStart = !string.Equals(
                     builder.Configuration["Parameters:start-seed"], "false", StringComparison.OrdinalIgnoreCase);
-            });
+            })
+            .WaitForWorkflow<DataWorkflow>("data")
+            .WaitForWorkflow<AppConfigurationWorkflow>("appconfiguration");
 
             // ResellerWorkflow auto-starts by default (human users shouldn't have
             // to start it manually). Pass --Parameters:start-reseller-workflow

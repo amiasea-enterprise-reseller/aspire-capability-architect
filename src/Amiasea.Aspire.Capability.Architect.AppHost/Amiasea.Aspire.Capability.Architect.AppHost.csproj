@@ -28,7 +28,7 @@
   </ItemGroup>
   
   <ItemGroup>
-    <PackageReference Include="Amiasea.Aspire.Workflow.Contract" Version="1.0.11" />
+    <PackageReference Include="Amiasea.Aspire.Workflow.Contract" Version="1.0.13" />
   </ItemGroup>
 
   <ItemGroup>

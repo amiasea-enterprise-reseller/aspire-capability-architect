@@ -360,10 +360,10 @@ general_settings:
     protected override void ConfigureResources(IServiceProvider services)
     {
         var catalog = services.GetRequiredService<CapabilityCatalog>();
-        var nugetConfig = services.GetRequiredService<NuGetConfigPath>();
+        var nugetAuthToken = services.GetRequiredService<NuGetAuthToken>();
 
         _hub = _hub!
-            .WithNuGetConfig(nugetConfig.Value)
+            .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
             .WithEnvironment("CapabilityProjects", catalog.WorkerReferenceList)
             .WithEnvironment("Configuration", "Debug")
             .WithEnvironment("DOTNET_ENVIRONMENT", "Development")
@@ -375,13 +375,13 @@ general_settings:
             _api = catalog.SourceKind switch
             {
                 CapabilitySourceKind.SolutionFile => _api
-                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
                     .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
                     .WithEnvironment("Configuration", "Debug")
                     .WithEnvironment("CapabilityProjects", catalog.ApiReferenceList)
                     .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true),
                 CapabilitySourceKind.LockFile => _api
-                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
                     .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
                     .WithEnvironment("Configuration", "Release")
                     .WithEnvironment("CapabilityPackages", catalog.ApiReferenceList),
@@ -395,13 +395,13 @@ general_settings:
             _ui = catalog.SourceKind switch
             {
                 CapabilitySourceKind.SolutionFile => _ui
-                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
                     .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
                     .WithEnvironment("Configuration", "Debug")
                     .WithEnvironment("CapabilityProjects", catalog.UiReferenceList)
                     .WithBindMount(catalog.CapabilitiesHostRoot, "/external", isReadOnly: true),
                 CapabilitySourceKind.LockFile => _ui
-                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("NUGET_AUTH_TOKEN", nugetAuthToken.Value)
                     .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
                     .WithEnvironment("Configuration", "Release")
                     .WithEnvironment("CapabilityPackages", catalog.UiReferenceList),
